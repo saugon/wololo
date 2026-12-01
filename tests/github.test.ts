@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { decide, ghArgs, isWololoRepo, prComments, prState, threadOf, urlIn, wololoMention } from '../hooks/github'
+import { askedCommand, decide, gateState, ghArgs, isWololoRepo, prComments, prState, threadOf, urlIn, wololoMention } from '../hooks/github'
 
 test('a text that fits goes whole', async () => {
   expect(decide(1_000, null, 65_000)).toEqual({ send: 'full', length: 1_000 })
@@ -133,4 +133,60 @@ test('the thread a line comment is in is found by any of its comments', async ()
   expect(threadOf(pr, 20)).toEqual({ id: 'T2', isResolved: true })
   expect(threadOf(pr, 99)).toBeNull()
   expect(threadOf(null, 10)).toBeNull()
+})
+
+test("the project's review check says what it reviewed against the head, whether it runs, and whether the person asked for it", async () => {
+  const head = 'dc5e5ec891d7706e56f918c8208a152ccdf13e86'
+  const seen = 'a730a57782176ce26f007e696c374fbc23c2baa3'
+  const gate = { check: 'Security review', rerun: '/review' }
+  const check = (fields: Record<string, unknown>) => ({ __typename: 'CheckRun', name: 'Security review', status: 'COMPLETED', conclusion: 'NEUTRAL', startedAt: '2026-12-01T15:00:00Z', completedAt: '2026-12-01T15:51:00Z', ...fields })
+  const pr = (checks: unknown[], comments: unknown[] = []) => ({
+    headRefOid: head,
+    comments: { nodes: comments },
+    commits: { nodes: [{ commit: { statusCheckRollup: { state: 'SUCCESS', contexts: { nodes: [{ __typename: 'CheckRun', name: 'test', status: 'COMPLETED', conclusion: 'SUCCESS' }, ...checks] } } } }] },
+  })
+  // It reviewed this very commit.
+  expect(gateState(pr([check({ externalId: head, title: '2 Medium' })]), 'me', gate)).toEqual({ state: 'fresh', reviewed: 'dc5e5ec', head: 'dc5e5ec', verdict: '2 Medium', at: '2026-12-01T15:51:00Z' })
+  // Carried over to a later commit: its external id is the commit it saw.
+  expect(gateState(pr([check({ externalId: seen, title: 'Not reviewed since a730a57 · last: 2 Medium' })]), 'me', gate)).toEqual({
+    state: 'stale',
+    reviewed: 'a730a57',
+    head: 'dc5e5ec',
+    verdict: 'Not reviewed since a730a57 · last: 2 Medium',
+    at: '2026-12-01T15:51:00Z',
+  })
+  // Reviewing now.
+  expect(gateState(pr([check({ status: 'IN_PROGRESS', completedAt: null, externalId: head, title: 'Reviewing' })]), 'me', gate)?.state).toBe('running')
+  // The person asked for it after it ended, and it has not started: requested. Someone else's /review, or an older one, is not.
+  const asked = { createdAt: '2026-12-01T16:26:00Z', body: '/review', author: user('me') }
+  expect(gateState(pr([check({ externalId: seen })], [asked]), 'me', gate)).toEqual({ state: 'requested', reviewed: null, head: 'dc5e5ec', verdict: null, at: '2026-12-01T16:26:00Z' })
+  expect(gateState(pr([check({ externalId: seen })], [{ ...asked, author: user('ana') }]), 'me', gate)?.state).toBe('stale')
+  expect(gateState(pr([check({ externalId: seen })], [{ ...asked, createdAt: '2026-12-01T15:00:00Z' }]), 'me', gate)?.state).toBe('stale')
+  expect(gateState(pr([check({ externalId: seen })], [{ ...asked, body: 'did a /review' }]), 'me', gate)?.state).toBe('stale')
+  // Cancelled, or not there at all.
+  expect(gateState(pr([check({ externalId: head, conclusion: 'CANCELLED' })]), 'me', gate)?.state).toBe('failed')
+  expect(gateState(pr([]), 'me', gate)).toEqual({ state: 'missing', reviewed: null, head: 'dc5e5ec', verdict: null, at: null })
+  // Without a check configured there is no gate, and prState leaves it out.
+  expect(gateState(pr([]), 'me', { check: '', rerun: '' })).toBeNull()
+  expect(prState(pr([check({ externalId: head })]), 'me')?.review.gate).toBeUndefined()
+  expect(prState(pr([check({ externalId: head })]), 'me', gate)?.review.gate?.state).toBe('fresh')
+})
+
+test('only /wololo approve and /wololo review, as the person types them, start the writes that are theirs', async () => {
+  expect(askedCommand('/wololo approve')).toBe('approve')
+  expect(askedCommand('  /wololo review please')).toBe('review')
+  expect(askedCommand('<command-message>wololo</command-message>\n<command-name>/wololo</command-name>\n<command-args>approve</command-args>')).toBe('approve')
+  expect(askedCommand('<command-name>/wololo</command-name>\n<command-args>done</command-args>')).toBeNull()
+  expect(askedCommand('can you /wololo approve it?')).toBeNull()
+  expect(askedCommand('aprobalo')).toBeNull()
+})
+
+test('approving, merging and asking the review again build their gh commands from the config', async () => {
+  expect(ghArgs({ kind: 'pr_approve', number: 7, comment: '/approve' }, '')).toEqual(['pr', 'comment', '7', '--body', '/approve'])
+  expect(ghArgs({ kind: 'pr_approve', number: 7 }, '')).toEqual(['pr', 'review', '7', '--approve'])
+  expect(ghArgs({ kind: 'pr_rerun', number: 7, comment: '/review' }, '')).toEqual(['pr', 'comment', '7', '--body', '/review'])
+  expect(typeof ghArgs({ kind: 'pr_rerun', number: 7 }, '')).toBe('string')
+  expect(ghArgs({ kind: 'pr_merge', number: 7, merge: 'queue' }, '')).toEqual(['pr', 'merge', '7'])
+  expect(ghArgs({ kind: 'pr_merge', number: 7, merge: 'squash' }, '')).toEqual(['pr', 'merge', '7', '--squash'])
+  expect(typeof ghArgs({ kind: 'pr_merge' }, '')).toBe('string')
 })

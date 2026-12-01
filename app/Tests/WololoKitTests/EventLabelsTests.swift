@@ -26,10 +26,10 @@ final class EventLabelsTests: XCTestCase {
 
         let pr: [String: Any] = ["url": "https://github.com/acme/web/pull/7", "number": 7, "state": "ready"]
         let conflicting = try makeRun("c", status: "in_review", ["pr": pr.merging(["conflicts": true]) { $1 }])
-        XCTAssertEqual(prReviewBadge(conflicting), ReviewBadge(text: "conflictos", title: "Tiene conflictos con la base", ball: .claude, tone: .problem))
+        XCTAssertEqual(prReviewBadge(conflicting), ReviewBadge(.conflicts, text: "conflictos", title: "Tiene conflictos con la base", ball: .claude, tone: .problem))
         XCTAssertEqual(activityLine(conflicting, now: fixtureNow), "Tiene conflictos con la base")
         let queued = try makeRun("q", status: "in_review", ["pr": pr.merging(["conflicts": false, "queue": ["position": 3, "state": "AWAITING_CHECKS"]]) { $1 }])
-        XCTAssertEqual(prReviewBadge(queued), ReviewBadge(text: "en cola · 3.º", title: "En la merge queue (3.º), esperando los checks", ball: .github, tone: .queued))
+        XCTAssertEqual(prReviewBadge(queued), ReviewBadge(.queue, text: "en cola · 3.º", title: "En la merge queue (3.º), esperando los checks", ball: .github, tone: .queued))
         XCTAssertNil(prReviewBadge(try makeRun("m", ["pr": pr.merging(["state": "merged", "conflicts": true]) { $1 }])))
         XCTAssertNil(prReviewBadge(try makeRun("n", ["pr": pr])))
     }
@@ -41,24 +41,168 @@ final class EventLabelsTests: XCTestCase {
         func badge(_ review: [String: Any]) throws -> ReviewBadge? {
             prReviewBadge(try makeRun("r", status: "in_review", ["pr": pr.merging(["review": base.merging(review) { $1 }]) { $1 }]))
         }
-        XCTAssertEqual(try badge([:]), ReviewBadge(text: "esperando review", title: "Esperando review de @ana, @leo y 1 más", ball: .reviewer, tone: .idle))
+        XCTAssertEqual(try badge([:]), ReviewBadge(.review, text: "esperando a @ana, @leo y 1 más", title: "Esperando review de @ana, @leo y 1 más",
+                                                   ball: .reviewer, tone: .idle))
+        XCTAssertEqual(try badge([:])?.label, "Esperando a @ana, @leo y 1 más")
         XCTAssertEqual(try badge(["checks": "pending"])?.ball, .wait)
-        XCTAssertEqual(try badge(["checks": "pending", "unanswered": 2]), ReviewBadge(text: "2 sin responder", title: "2 comentarios sin responder", ball: .claude, tone: .attention))
+        XCTAssertEqual(try badge(["checks": "pending", "unanswered": 2]), ReviewBadge(.unanswered, text: "2 sin responder", title: "2 comentarios sin responder", ball: .claude, tone: .attention))
         XCTAssertEqual(try badge(["unanswered": 1, "decision": "changes_requested", "changes_by": ["ana"]])?.title, "Cambios pedidos por @ana")
         XCTAssertEqual(try badge(["decision": "changes_requested", "checks": "failing", "failing": 3])?.text, "CI falla (3)")
         XCTAssertEqual(try badge(["decision": "approved", "approved_by": ["ana"], "requested": []]),
-                       ReviewBadge(text: "listo", title: "Aprobado por @ana · listo para mergear", ball: .you, tone: .ready))
+                       ReviewBadge(.ready, text: "listo para mergear", title: "Aprobado por @ana · listo para mergear", ball: .you, tone: .ready,
+                                   actions: [.approve]))
+        // Approved, the reviewers asked no longer hold it.
+        XCTAssertEqual(try badge(["decision": "approved"])?.key, .ready)
         XCTAssertEqual(try badge(["decision": NSNull(), "requested": [], "behind": true])?.title, "Listo para mergear · atrasado con la base")
+        // Nobody asked to review it: the person approves it themselves.
+        XCTAssertEqual(try badge(["requested": []]),
+                       ReviewBadge(.ready, text: "listo para aprobar", title: "Listo para aprobar", ball: .you, tone: .ready, actions: [.approve]))
 
         // Back at work on the review's changes, it says so rather than what GitHub still shows.
         let working = try makeRun("w", status: "waiting_agents", ["pr": pr.merging(["review": base]) { $1 }, "pr_review": ["since": 1]])
-        XCTAssertEqual(prReviewBadge(working), ReviewBadge(text: "aplicando cambios", title: "Aplicando los cambios del review", ball: .claude, tone: .running))
+        XCTAssertEqual(prReviewBadge(working), ReviewBadge(.rework, text: "aplicando cambios", title: "Aplicando los cambios del review", ball: .claude, tone: .running))
         let reworking = try makeRun("k", status: "stalled", ["pr": pr.merging(["review": base]) { $1 }, "rework": ["since": 2, "reason": "rename"]])
         XCTAssertEqual(prReviewBadge(reworking)?.text, "aplicando cambios")
 
         XCTAssertEqual(lines("pr.review_state", ["review": .object(["decision": .string("approved"), "approved_by": .array([.string("ana")]),
                                                                     "checks": .string("passing")])]),
                        ["PR: Aprobado por @ana · listo para mergear", "PR: Approved by @ana · ready to merge"])
+    }
+
+    func testTheReviewCheckDecidesBetweenReadyAndThePersonsCall() throws {
+        let pr: [String: Any] = ["url": "https://github.com/acme/web/pull/7", "number": 7, "state": "ready", "conflicts": false]
+        let base: [String: Any] = ["decision": "review_required", "approved_by": [], "changes_by": [], "requested": [],
+                                   "unanswered": 0, "checks": "passing", "failing": 0, "behind": false]
+        func badge(_ review: [String: Any], gate: [String: Any]?, lang: String = "es") throws -> ReviewBadge? {
+            var r = base.merging(review) { $1 }
+            if let gate { r["gate"] = gate }
+            return prReviewBadge(try makeRun("g", status: "in_review", ["lang": lang, "pr": pr.merging(["review": r]) { $1 }]))
+        }
+        let fresh: [String: Any] = ["state": "fresh", "reviewed": "a730a57", "head": "a730a57", "verdict": "2 Medium", "at": NSNull()]
+
+        // Fresh on the head: ready to approve, with what the review said.
+        XCTAssertEqual(try badge([:], gate: fresh),
+                       ReviewBadge(.ready, text: "listo para aprobar", title: "Listo para aprobar · review al día (2 Medium)",
+                                   ball: .you, tone: .ready, actions: [.approve]))
+        XCTAssertEqual(try badge([:], gate: fresh, lang: "en")?.title, "Ready to approve · review up to date (2 Medium)")
+        XCTAssertEqual(try badge(["decision": "approved", "approved_by": ["ana"]], gate: fresh)?.title,
+                       "Aprobado por @ana · listo para mergear · review al día (2 Medium)")
+
+        // Behind the head: the person's call, to approve anyway or ask for another round.
+        let stale: [String: Any] = ["state": "stale", "reviewed": "a730a57", "head": "dc5e5ec", "verdict": NSNull(), "at": NSNull()]
+        XCTAssertEqual(try badge(["behind": true], gate: stale),
+                       ReviewBadge(.yourCall, text: "decidís vos",
+                                   title: "Commits sin re-revisar: el review vio a730a57 y el PR está en dc5e5ec · atrasado con la base",
+                                   ball: .you, tone: .yourCall, actions: [.approve, .review]))
+        XCTAssertEqual(try badge([:], gate: stale)?.label, "Decidís vos")
+        XCTAssertEqual(try badge([:], gate: stale, lang: "en")?.text, "your call")
+        XCTAssertEqual(try badge([:], gate: ["state": "failed"])?.title, "El review no terminó")
+        XCTAssertEqual(try badge([:], gate: ["state": "missing"])?.title, "Sin review de este commit")
+        XCTAssertEqual(try badge(["decision": "approved"], gate: ["state": "missing"])?.key, .yourCall)
+
+        // Running again, or asked for: it waits, and the person can still approve without waiting.
+        XCTAssertEqual(try badge([:], gate: ["state": "running", "head": "dc5e5ec"]),
+                       ReviewBadge(.rereview, text: "re-review en curso", title: "Re-review en curso sobre dc5e5ec",
+                                   ball: .wait, tone: .neutral, actions: [.approve]))
+        XCTAssertEqual(try badge([:], gate: ["state": "requested", "head": "dc5e5ec"])?.title, "Re-review pedido sobre dc5e5ec, sin empezar")
+        XCTAssertEqual(try badge([:], gate: ["state": "requested"], lang: "en")?.label, "Re-review running")
+        // What blocks comes first: CI running before the re-review, the re-review before the people asked.
+        XCTAssertEqual(try badge(["checks": "pending"], gate: ["state": "running"])?.key, .ciPending)
+        XCTAssertEqual(try badge(["requested": ["ana"]], gate: ["state": "running"])?.key, .rereview)
+        // People asked to review it before the person's call.
+        XCTAssertEqual(try badge(["requested": ["ana"]], gate: stale),
+                       ReviewBadge(.review, text: "esperando a @ana", title: "Esperando review de @ana", ball: .reviewer, tone: .idle))
+        XCTAssertEqual(try badge(["requested": ["ana"]], gate: stale, lang: "en")?.text, "waiting on @ana")
+
+        // An unknown gate state, as an old or newer mod may write, reads as no gate.
+        XCTAssertEqual(try badge([:], gate: ["state": "weird"])?.title, "Listo para aprobar")
+
+        XCTAssertEqual(lines("pr.review_state", ["review": .object(["decision": .string("review_required"), "checks": .string("passing"),
+                                                                    "gate": .object(["state": .string("stale"), "reviewed": .string("a730a57"),
+                                                                                     "head": .string("dc5e5ec")])])])[0],
+                       "PR: Commits sin re-revisar: el review vio a730a57 y el PR está en dc5e5ec")
+        XCTAssertEqual(ReviewAction.approve.command, "/wololo approve")
+        XCTAssertEqual(ReviewAction.review.command, "/wololo review")
+    }
+
+    func testFindingsTriagedSaysWhatWasFixedAndArgued() throws {
+        XCTAssertEqual(lines("pr.findings_triaged", ["reviewed": .string("a730a57d1e"), "fixed": .number(2), "justified": .number(1),
+                                                     "commit": .string("dc5e5ec99")]),
+                       ["Hallazgos del review de a730a57: 2 corregidos, 1 justificado (en dc5e5ec)",
+                        "Findings of the review of a730a57: 2 fixed, 1 argued (in dc5e5ec)"])
+        XCTAssertEqual(lines("pr.findings_triaged", ["reviewed": .string("a730a57"), "fixed": .number(1), "justified": .number(0),
+                                                     "commit": .null])[0],
+                       "Hallazgos del review de a730a57: 1 corregido, 0 justificados")
+        XCTAssertFalse(isMinorEvent("pr.findings_triaged"))
+    }
+
+    func testTheChecklistSaysEachPartOfTheReview() throws {
+        let gate: [String: Any] = ["state": "fresh", "reviewed": "a730a57", "head": "a730a57", "verdict": NSNull(), "at": NSNull()]
+        let review: [String: Any] = ["decision": "review_required", "approved_by": [], "changes_by": [], "requested": [],
+                                     "unanswered": 0, "checks": "passing", "failing": 0, "behind": false, "gate": gate]
+        let pr: [String: Any] = ["url": "https://github.com/acme/web/pull/7", "number": 7, "state": "ready", "conflicts": false,
+                                 "review": review,
+                                 "triage": ["reviewed": "a730a57d1e", "fixed": 2, "justified": 1, "commit": "dc5e5ec99", "at": 5]]
+        let run = try makeRun("c", status: "in_review", ["pr": pr])
+        XCTAssertEqual(run.pr?.triage?.reviewed, "a730a57")
+        XCTAssertEqual(run.pr?.triage?.commit, "dc5e5ec")
+        XCTAssertEqual(run.pr?.review?.gate, Run.ReviewGate(state: .fresh, reviewed: "a730a57", head: "a730a57"))
+        XCTAssertEqual(reviewChecklist(run), [
+            ReviewCheck(.ci, .ok, label: "CI", value: "en verde"),
+            ReviewCheck(.review, .ok, label: "Review", value: "ronda sobre HEAD a730a57"),
+            ReviewCheck(.findings, .ok, label: "Hallazgos", value: "2 corregidos · 1 justificado"),
+            ReviewCheck(.base, .ok, label: "Base", value: "sin conflictos"),
+            ReviewCheck(.approval, .you, label: "Aprobación", value: "falta la tuya"),
+        ])
+
+        // Without a review check nor findings answered, those rows are left out.
+        var bare = review
+        bare["gate"] = nil
+        bare["checks"] = "failing"
+        bare["failing"] = 2
+        bare["behind"] = true
+        bare["requested"] = ["ana"]
+        let other = try makeRun("d", status: "in_review", ["pr": ["url": "", "number": 8, "state": "ready", "review": bare]])
+        XCTAssertNil(other.pr?.review?.gate)
+        XCTAssertEqual(reviewChecklist(other).map(\.value), ["2 fallan", "atrasado con la base", "review pedido a @ana"])
+        XCTAssertEqual(reviewChecklist(other).map(\.kind), [.problem, .warn, .wait])
+
+        var stale = review
+        stale["gate"] = ["state": "stale", "reviewed": "a730a57", "head": "dc5e5ec"]
+        stale["decision"] = "approved"
+        stale["approved_by"] = ["leo"]
+        let staleRun = try makeRun("e", status: "in_review", ["lang": "en", "pr": ["url": "", "state": "ready", "conflicts": true, "review": stale]])
+        XCTAssertEqual(reviewChecklist(staleRun).map(\.value),
+                       ["passing", "commits not reviewed, saw a730a57", "conflicts", "approved by @leo"])
+        XCTAssertEqual(reviewChecklist(staleRun)[1].kind, .warn)
+        XCTAssertEqual(reviewChecklist(try makeRun("f", ["pr": ["url": "", "state": "merged"]])), [])
+    }
+
+    func testReworkKeepsItsReason() throws {
+        let run = try makeRun("w", ["rework": ["since": 2, "reason": "por el security review: 2 hallazgos a corregir"]])
+        XCTAssertEqual(run.rework?.reason, "por el security review: 2 hallazgos a corregir")
+        XCTAssertEqual(run.rework?.since, 2)
+    }
+
+    func testTheBeamMovesAlongTheOutlineAtASteadySpeed() {
+        func point(_ f: Double) -> (x: Double, y: Double) { roundedRectPoint(width: 100, height: 50, radius: 10, fraction: f) }
+        let start = point(0)
+        XCTAssertEqual(start.x, 10, accuracy: 1e-9)
+        XCTAssertEqual(start.y, 0, accuracy: 1e-9)
+        XCTAssertEqual(point(1).x, start.x, accuracy: 1e-9)
+        // Equal steps of the fraction cover equal lengths of the outline: the chord between steps never exceeds the step.
+        let perimeter = 2 * 80 + 2 * 30 + 2 * Double.pi * 10
+        let steps = 400
+        for i in 0..<steps {
+            let a = point(Double(i) / Double(steps)), b = point(Double(i + 1) / Double(steps))
+            let chord = ((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y)).squareRoot()
+            XCTAssertLessThanOrEqual(chord, perimeter / Double(steps) + 1e-9)
+            XCTAssertGreaterThan(chord, perimeter / Double(steps) * 0.99)
+            XCTAssertTrue((0...100).contains(a.x) && (0...50).contains(a.y))
+        }
+        // Halfway round it is on the bottom edge, mirrored.
+        XCTAssertEqual(point(0.5).x, 90, accuracy: 1e-9)
+        XCTAssertEqual(point(0.5).y, 50, accuracy: 1e-9)
     }
 
     func testTheReviewColumnPutsWhatWaitsOnThePersonFirst() throws {

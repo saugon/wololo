@@ -24,7 +24,7 @@ public struct Run: Equatable, Sendable {
     public var paused: Paused?
     public var prReview: PRReview?
     /// Changes asked for on the open PR, being made back in implement and evidence; nil otherwise.
-    public var rework: PRReview?
+    public var rework: Rework?
     public var agents: [Agent]
     public var tasks: [TaskEntry]
     public var items: Items
@@ -260,6 +260,19 @@ extension Run {
         }
     }
 
+    /// Changes asked for once the PR is open, being made back in implement and evidence: since when, and why
+    /// ("por el security review: 2 hallazgos a corregir").
+    public struct Rework: Equatable, Sendable, Decodable {
+        public var since: TimeInterval
+        public var reason: String
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: AnyKey.self)
+            since = c.value("since", or: 0)
+            reason = c.value("reason", or: "")
+        }
+    }
+
     public struct Agent: Equatable, Sendable, Decodable {
         public var id: String
         public var role: String
@@ -383,6 +396,8 @@ extension Run {
         public var queue: MergeQueue?
         /// Where its review stands, as the mod last read it from GitHub; nil until it looked.
         public var review: Review?
+        /// How the run answered the latest round of the project's review check; nil until it answered one.
+        public var triage: Triage?
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: AnyKey.self)
@@ -393,6 +408,71 @@ extension Run {
             conflicts = c.optional("conflicts")
             queue = c.optional("queue")
             review = c.optional("review")
+            triage = c.optional("triage")
+        }
+    }
+
+    /// The findings of one round of the project's review check, answered: the commit that round saw, how many were
+    /// fixed and how many argued, and the commit with the fixes. Shas are short (7 characters).
+    public struct Triage: Equatable, Sendable, Decodable {
+        public var reviewed: String
+        public var fixed: Int
+        public var justified: Int
+        public var commit: String?
+        public var at: TimeInterval
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: AnyKey.self)
+            reviewed = String(c.value("reviewed", or: "").prefix(7))
+            fixed = c.value("fixed", or: 0)
+            justified = c.value("justified", or: 0)
+            commit = (c.optional("commit") as String?).flatMap { $0.isEmpty ? nil : String($0.prefix(7)) }
+            at = c.value("at", or: 0)
+        }
+    }
+
+    /// Where the project's own review check stands on the PR's head commit (config.review.gate), as the mod's `PrGate`:
+    /// `fresh` (it reviewed the head), `stale` (the head moved on after `reviewed`), `running`, `requested` (asked for
+    /// with /review, not started), `failed` (it did not finish) or `missing` (no such check on the head).
+    public struct ReviewGate: Equatable, Sendable, Decodable {
+        public enum State: String, Sendable, Decodable {
+            case fresh, stale, running, requested, failed, missing
+        }
+
+        public var state: State
+        /// Short shas: the commit it reviewed, and the PR's head.
+        public var reviewed: String?
+        public var head: String?
+        /// The check's title: "2 Medium".
+        public var verdict: String?
+        /// When the state began, ISO 8601.
+        public var at: String?
+
+        public init(state: State, reviewed: String? = nil, head: String? = nil, verdict: String? = nil, at: String? = nil) {
+            self.state = state
+            self.reviewed = reviewed
+            self.head = head
+            self.verdict = verdict
+            self.at = at
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: AnyKey.self)
+            guard let raw: String = c.optional("state"), let state = State(rawValue: raw) else {
+                throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Unknown gate state"))
+            }
+            self.state = state
+            reviewed = c.optional("reviewed")
+            head = c.optional("head")
+            verdict = c.optional("verdict")
+            at = c.optional("at")
+        }
+
+        /// From a `pr.review_state` event's `review.gate`; nil when it is missing or names no known state.
+        public init?(json f: [String: JSONValue]) {
+            guard let state = f["state"]?.string.flatMap(State.init(rawValue:)) else { return nil }
+            self.init(state: state, reviewed: f["reviewed"]?.string, head: f["head"]?.string,
+                      verdict: f["verdict"]?.string, at: f["at"]?.string)
         }
     }
 
@@ -409,6 +489,8 @@ extension Run {
         public var checks: String?
         public var failing: Int
         public var behind: Bool
+        /// The project's own review check on the head commit; nil where none is configured (and in older runs).
+        public var gate: ReviewGate?
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: AnyKey.self)
@@ -420,6 +502,7 @@ extension Run {
             checks = c.optional("checks")
             failing = c.value("failing", or: 0)
             behind = c.value("behind", or: false)
+            gate = c.optional("gate")
         }
 
         /// From a `pr.review_state` event's `review`.
@@ -436,6 +519,7 @@ extension Run {
             checks = f["checks"]?.string
             failing = f["failing"]?.int ?? 0
             behind = f["behind"]?.bool ?? false
+            if case .object(let gate)? = f["gate"] { self.gate = ReviewGate(json: gate) } else { gate = nil }
         }
     }
 

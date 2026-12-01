@@ -107,6 +107,25 @@ struct AppTheme {
         }
     }
 
+    /// A PR review state's colour, and the pill's background: ready in the theme's green, the person's call in its
+    /// yellow, a problem in CI's failing colour, something to do in the waiting one, CI running in CI's pending one, the
+    /// merge queue in a finished run's, a re-review running neutral (grey on the paused badge), and waiting on people in
+    /// the review's purple.
+    func review(_ tone: ReviewTone) -> (color: Color, background: Color) {
+        let color: Color
+        switch tone {
+        case .problem: color = ci(.failing)
+        case .attention: color = style(.waitingUser).color
+        case .running: color = ci(.pending)
+        case .ready: color = Color(spec.colors.review.ready)
+        case .yourCall: color = Color(spec.colors.review.yourCall)
+        case .queued: color = style(.done).color
+        case .neutral: return (secondary, style(.paused).badge)
+        case .idle: color = style(.inReview).color
+        }
+        return (color, color.opacity(0.14))
+    }
+
     // MARK: Shapes
 
     /// A theme whose cards wear hoods also uses the hood as the app's mark and in the board's counters.

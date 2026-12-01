@@ -75,6 +75,7 @@ export default {
         "pr.commented",
         "pr.merge_state",
         "pr.review_state",
+        "pr.findings_triaged",
         "signing.done",
         "signing.deferred",
         "github.published",

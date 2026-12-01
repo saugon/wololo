@@ -65,7 +65,8 @@ struct MainView: View {
                 selectedRunID: state.selectedRunID,
                 select: { id in state.selectedRunID = id },
                 goToTerminal: { run in TerminalAction.go(to: run, now: model.now, state: state, origin: .window) },
-                rename: { run, title in model.rename(run.id, to: title) }
+                rename: { run, title in model.rename(run.id, to: title) },
+                act: { run, action in TerminalAction.send(action.command, to: run, now: model.now, state: state, origin: .window) }
             )
         }
     }

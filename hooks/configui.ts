@@ -111,6 +111,35 @@ export const SECTIONS: Section[] = [
           { value: 'pr', label: t('en el PR, con CI en verde', 'on the PR, once CI is green') },
         ],
       },
+      {
+        kind: 'text',
+        path: 'review.gate.check',
+        label: t('Check del review del PR', "PR review's check"),
+        help: t('el check que deja el review del proyecto en el último commit (p. ej. Security review); vacío: ninguno', "the check the project's review leaves on the head commit (e.g. Security review); empty: none"),
+      },
+      {
+        kind: 'text',
+        path: 'review.gate.rerun',
+        label: t('Comentario para re-revisar', 'Comment to review again'),
+        help: t('lo publica /wololo review, nunca la run sola (p. ej. /review)', 'posted by /wololo review, never by the run on its own (e.g. /review)'),
+      },
+      {
+        kind: 'text',
+        path: 'review.gate.approve',
+        label: t('Comentario para autoaprobar', 'Comment to self-approve'),
+        help: t('lo publica /wololo approve (p. ej. /approve); vacío: gh pr review --approve', 'posted by /wololo approve (e.g. /approve); empty: gh pr review --approve'),
+      },
+      {
+        kind: 'radio',
+        path: 'review.gate.merge',
+        label: t('Cómo mergea /wololo approve', 'How /wololo approve merges'),
+        options: [
+          { value: 'queue', label: t('merge queue', 'merge queue') },
+          { value: 'squash', label: t('squash', 'squash') },
+          { value: 'merge', label: t('merge commit', 'merge commit') },
+          { value: 'rebase', label: t('rebase', 'rebase') },
+        ],
+      },
       { kind: 'number', path: 'budgets.debate_rounds', label: t('Rondas máximas', 'Max rounds') },
       {
         kind: 'list',

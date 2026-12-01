@@ -11,6 +11,8 @@ struct RunCard: View {
     let goToTerminal: () -> Void
     /// Gives the run a title of the person's; nil goes back to its own.
     var rename: (String?) -> Void = { _ in }
+    /// A review button: types its command in the run's session.
+    var act: (ReviewAction) -> Void = { _ in }
 
     @State private var isHovered = false
     @State private var isEditingTitle = false
@@ -19,6 +21,9 @@ struct RunCard: View {
     var body: some View {
         let status = effectiveStatus(run, now: now)
         let style = theme.style(status, of: run)
+        // In review, the status is the PR's: "Listo para aprobar" in its colour, in place of "En revisión".
+        let review = reviewPillBadge(run, status: status)
+        let reviewColor = review.map { theme.review($0.tone).color }
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 9) {
                 HStack(alignment: .top, spacing: 8) {
@@ -41,12 +46,13 @@ struct RunCard: View {
                     .help(run.project.branch ?? run.project.display)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 7) {
-                        bullet(style.color)
-                        Text(status.label(run.lang))
+                        bullet(reviewColor ?? style.color)
+                        Text(review?.label ?? status.label(run.lang))
                             .font(theme.font(.body, size: 13, weight: .bold))
-                            .foregroundStyle(style.color)
+                            .foregroundStyle(reviewColor ?? style.color)
                             .lineLimit(1)
                     }
+                    .help(review?.title ?? "")
                     let activity = activityLine(run, now: now, prefixed: false)
                     if !activity.isEmpty {
                         Text(activity)
@@ -58,7 +64,10 @@ struct RunCard: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                meta
+                if let review, !review.actions.isEmpty {
+                    ReviewButtons(badge: review, lang: run.lang, act: act)
+                }
+                meta(showsReview: review == nil)
             }
             .padding(.horizontal, 10)
             .padding(.top, 9)
@@ -76,6 +85,7 @@ struct RunCard: View {
                         .strokeBorder(border, lineWidth: isSelected ? 1.5 : 1)
                 )
         }
+        .reviewBeam(review?.waitsOnPerson == true && !isSelected ? reviewColor : nil, cornerRadius: theme.r(10))
         .overlay {
             // In a frame the border is the theme's image; the chosen card is outlined over it.
             if theme.frameImage != nil && isSelected {
@@ -96,6 +106,12 @@ struct RunCard: View {
         // The card reads as one button to VoiceOver, so the PR is one of its actions.
         .accessibilityAction(named: "Abrir el PR") {
             if let url = prURL(run) { NSWorkspace.shared.open(url) }
+        }
+        // And so are the review's buttons.
+        .accessibilityActions {
+            ForEach(review?.actions ?? [], id: \.self) { action in
+                Button(action.command) { act(action) }
+            }
         }
     }
 
@@ -179,8 +195,8 @@ struct RunCard: View {
     }
 
     /// The stage and the PR on the left, the agents and the age on the right; when both do not fit on one line, the
-    /// right side moves to a second line.
-    private var meta: some View {
+    /// right side moves to a second line. The PR's badge only when the status line does not already say it.
+    private func meta(showsReview: Bool) -> some View {
         let left = HStack(spacing: 8) {
             Text(RunProgress(run, now: now).metaText)
                 .font(theme.font(.body, size: 13, weight: .semibold))
@@ -192,7 +208,7 @@ struct RunCard: View {
                 } else {
                     Text(pr).lineLimit(1).fixedSize()
                 }
-                if let badge = prReviewBadge(run) { ReviewBadgeView(badge: badge, size: 12) }
+                if showsReview, let badge = prReviewBadge(run) { ReviewBadgeView(badge: badge, size: 12) }
             }
         }
         let right = HStack(spacing: 8) {

@@ -99,6 +99,33 @@
               "description": "Its arguments. Variables: {base} {branch}."
             }
           }
+        },
+        "gate": {
+          "type": "object",
+          "description": "The project's own review of the PR (an AI review that leaves a check on the head commit): the card follows it to say when the PR is safe to approve, and /wololo approve and /wololo review act on it. The run never asks for the review again by itself.",
+          "properties": {
+            "check": {
+              "type": "string",
+              "description": "The name of the check the review leaves on the PR's head commit (e.g. Security review). Its external id, when a commit sha, is the commit it reviewed. Empty: no review is followed."
+            },
+            "rerun": {
+              "type": "string",
+              "description": "The PR comment that asks for the review again (e.g. /review), posted only by /wololo review."
+            },
+            "approve": {
+              "type": "string",
+              "description": "The PR comment that approves the PR for its author (e.g. /approve, where a workflow does it). Empty: gh pr review --approve."
+            },
+            "merge": {
+              "enum": [
+                "queue",
+                "squash",
+                "merge",
+                "rebase"
+              ],
+              "description": "How /wololo approve merges the PR once approved: into the merge queue (queue), or with that method."
+            }
+          }
         }
       }
     },

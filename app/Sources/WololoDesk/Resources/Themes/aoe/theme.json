@@ -52,7 +52,8 @@
       "finished": {"icon": "#a4dcae", "title": "#e5cc8c", "hood": "#7cc08a"}
     },
     "bar": {"fill": "#d8bd7c", "track": "#35363a"},
-    "ci": {"pending": "#f5ae5c", "passing": "#a4dcae", "failing": "#f29a92", "none": "#d6d2c6"}
+    "ci": {"pending": "#f5ae5c", "passing": "#a4dcae", "failing": "#f29a92", "none": "#d6d2c6"},
+    "review": {"ready": "#8fe0b0", "yourCall": "#f5ae5c"}
   },
   "fonts": {
     "display": {"family": "Cinzel", "weight": 700, "tracking": 0.04},

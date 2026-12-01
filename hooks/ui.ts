@@ -3,6 +3,8 @@ import { type Entry, formatEntry, timeline } from './history'
 import {
   type AgentEntry,
   type Lang,
+  type PrGate,
+  type ReviewAction,
   type Run,
   type RunEvent,
   type Status,
@@ -34,6 +36,7 @@ import {
   stageLabel,
   statusLine,
   reviewStatus,
+  triageText,
   t,
   busyTasks,
 } from './model'
@@ -566,12 +569,50 @@ function detailBlocks(run: Run, now: number, runDir: string | undefined, events:
     const line: Line = [span(run.pr.url, 'suggestion'), span(` · ${run.pr.state}`, 'text')]
     if (ci) line.push(span(` · CI ${ci}`, ci === 'passing' ? 'success' : ci === 'failing' ? 'error' : 'claude'))
     const review = reviewStatus(run.pr, run.lang)
-    if (review) line.push(span(` · ${review.text}`, review.tone))
-    blocks.push({ label: 'pr', lines: [line] })
+    if (review) line.push(span(` · ${review.label}`, review.tone))
+    const lines: Line[] = [line]
+    const gate = run.pr.review?.gate
+    if (gate) lines.push([span(gateText(gate, run.lang), gate.state === 'fresh' ? 'text' : gate.state === 'stale' || gate.state === 'failed' ? 'warning' : 'subtle')])
+    if (run.pr.triage) lines.push([span(triageText(run.pr.triage, run.lang), 'text')])
+    if (review && review.actions.length > 0) {
+      lines.push(review.actions.flatMap((action, i) => [...(i > 0 ? [span('   ', 'subtle')] : []), span(`/wololo ${action}`, 'suggestion'), span(`  ${actionText(action, review.key, run.lang)}`, 'subtle')]))
+    }
+    blocks.push({ label: 'pr', lines })
   }
   if (runDir) blocks.push({ label: es ? 'archivos' : 'files', lines: [[span(runDir, 'text')]] })
   if (events.length > 0) blocks.push({ label: es ? 'eventos' : 'events', lines: events.slice(0, 8).map(row => [span(row.text, row.tone)]), gap: true, table: true })
   return blocks
+}
+
+// The review check's line in the pane: "security review sobre HEAD a730a57 · 2 Medium", "el review vio a730a57; el PR está en dc5e5ec".
+function gateText(gate: PrGate, lang: Lang): string {
+  const es = lang === 'es'
+  const verdict = gate.verdict ? ` · ${gate.verdict}` : ''
+  switch (gate.state) {
+    case 'fresh':
+      return (es ? `review sobre HEAD ${gate.head ?? ''}` : `review of HEAD ${gate.head ?? ''}`).trim() + verdict
+    case 'stale':
+      return es
+        ? `el review vio ${gate.reviewed ?? '?'}; el PR está en ${gate.head ?? '?'}, sin re-revisar`
+        : `the review saw ${gate.reviewed ?? '?'}; the PR is at ${gate.head ?? '?'}, not re-reviewed`
+    case 'running':
+      return es ? `review en curso sobre ${gate.head ?? '?'}` : `review running on ${gate.head ?? '?'}`
+    case 'requested':
+      return es ? 'review pedido, todavía sin empezar' : 'review asked for, not started yet'
+    case 'failed':
+      return (es ? 'el último review no terminó' : 'the last review did not finish') + verdict
+    case 'missing':
+      return es ? 'sin review de este commit' : 'no review of this commit'
+  }
+}
+
+// What a review action does, beside its command in the pane.
+function actionText(action: ReviewAction, key: string, lang: Lang): string {
+  const es = lang === 'es'
+  if (action === 'review') return es ? 'pedir re-review' : 'ask for a re-review'
+  if (key === 'your_call') return es ? 'aprobar y mergear igual' : 'approve and merge anyway'
+  if (key === 'rereview') return es ? 'aprobar sin esperar' : 'approve without waiting'
+  return es ? 'aprobar y mergear' : 'approve and merge'
 }
 
 // The pane's blocks as plain rows, for the card above the prompt: each label above its lines, the lines indented under it.
@@ -599,7 +640,10 @@ export function buildView(
   worktree?: WorktreeInfo,
   homeDir?: string,
 ): ViewState {
-  const tone = toneOf(status, run)
+  const review = status === 'in_review' && run.pr ? reviewStatus(run.pr, run.lang) : null
+  // In review, the badge is where the PR stands ("listo para aprobar", "decidís vos"), in its colour: "en revisión" says nothing
+  // the card does not already.
+  const tone = review ? review.tone : toneOf(status, run)
   const lang = run.lang
   const es = lang === 'es'
   const agents = SHOWS_AGENTS.has(status) ? agentChips(run, now) : []
@@ -612,7 +656,7 @@ export function buildView(
     modeLine: modeLine(run.mode, lang),
     stage: stageLabel(run),
     activity: activity(run, status, now),
-    badge: badge(lang, status),
+    badge: review ? `${badge(lang, status).split(' ')[0]} ${review.label}` : badge(lang, status),
     detail: bandDetail(run, status, now, agents.length === 0),
     agents,
     tone,
@@ -690,6 +734,12 @@ export function statusTable(runs: ReadonlyArray<{ run: Run; status: Status }>, n
   return [line(head), ...rows.map(line)].join('\n')
 }
 
+// A run's badge and tone: in review, where its PR stands; otherwise its status.
+function reviewBadge(run: Run, status: Status): { badge: string; tone: Tone } {
+  const review = status === 'in_review' && run.pr ? reviewStatus(run.pr, run.lang) : null
+  return review ? { badge: `${badge(run.lang, status).split(' ')[0]} ${review.label}`, tone: review.tone } : { badge: badge(run.lang, status), tone: toneOf(status, run) }
+}
+
 export type StatusCard = {
   id: string
   project: string
@@ -723,8 +773,7 @@ export function statusCards(runs: ReadonlyArray<{ run: Run; status: Status; last
       id: run.id,
       project: run.project.key.split('__').slice(-1)[0] ?? run.project.key,
       title: run.source.kind === 'github_issue' ? `${shortRef(run)} ${run.title}` : run.title,
-      badge: badge(run.lang, status),
-      tone: toneOf(status, run),
+      ...reviewBadge(run, status),
       stage: `${run.stage ? stageLabel(run) : es ? 'arrancando' : 'starting'}${items}`,
       current,
       doing: run.doing?.text ?? '',

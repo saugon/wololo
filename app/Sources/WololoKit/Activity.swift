@@ -141,28 +141,70 @@ public enum ReviewBall: Int, Equatable, Sendable, Comparable {
     public static func < (lhs: ReviewBall, rhs: ReviewBall) -> Bool { lhs.rawValue < rhs.rawValue }
 }
 
-/// How the badge is painted: a problem, something to do, CI running, ready, in the queue, or just waiting.
+/// How the badge is painted: a problem, something to do, CI running, ready for the person, the person's call, in the
+/// queue, a re-review running (neutral), or waiting on people.
 public enum ReviewTone: Equatable, Sendable {
-    case problem, attention, running, ready, queued, idle
+    case problem, attention, running, ready, yourCall, queued, neutral, idle
 }
 
-/// The one thing that stands between the PR and its merge, as the mod last saw it on GitHub. `text` is the card's
-/// short badge, `title` the sentence.
+/// Which of the review's states the badge is, as the mod's `ReviewStatus.key`.
+public enum ReviewKey: String, Equatable, Sendable {
+    case conflicts, queue, rework
+    case ciFailing = "ci_failing"
+    case changes, unanswered
+    case ciPending = "ci_pending"
+    case rereview, review
+    case yourCall = "your_call"
+    case ready
+}
+
+/// What the person can do about it from the run: approve it and merge (`/wololo approve`), or ask the project's review
+/// check to look again (`/wololo review`).
+public enum ReviewAction: String, Equatable, Sendable {
+    case approve, review
+
+    /// The command typed in the run's session.
+    public var command: String { "/wololo \(rawValue)" }
+}
+
+/// The one thing that stands between the PR and its merge, as the mod last saw it on GitHub. `text` is the short label
+/// the card's pill and the rows' badges show, `title` the sentence.
 public struct ReviewBadge: Equatable, Sendable {
+    public let key: ReviewKey
     public let text: String
     public let title: String
     public let ball: ReviewBall
     public let tone: ReviewTone
+    public let actions: [ReviewAction]
+
+    public init(_ key: ReviewKey, text: String, title: String, ball: ReviewBall, tone: ReviewTone, actions: [ReviewAction] = []) {
+        self.key = key
+        self.text = text
+        self.title = title
+        self.ball = ball
+        self.tone = tone
+        self.actions = actions
+    }
+
+    /// `text` with a capital, as the pill and the badges show it: "Listo para aprobar".
+    public var label: String { capitalized(text) }
+
+    /// Whether it waits on the person to approve: ready, or their call on a review behind the head.
+    public var waitsOnPerson: Bool { key == .ready || key == .yourCall }
 }
 
-/// Conflicts, the merge queue, a failing CI, changes asked, comments to answer, CI running, then ready to merge or
-/// waiting on reviewers: the first that holds, as the mod's `reviewStatus`. Nil for a merged or closed PR, or one the
-/// mod has not looked at yet.
+private func capitalized(_ text: String) -> String {
+    text.prefix(1).uppercased() + text.dropFirst()
+}
+
+/// Conflicts, the merge queue, a failing CI, changes asked, comments to answer, CI running, then the project's review
+/// check running, people asked to review it, the person's call on a review behind the head, and ready: the first that
+/// holds, as the mod's `reviewStatus`. Nil for a merged or closed PR, or one the mod has not looked at yet.
 public func prReviewBadge(_ run: Run) -> ReviewBadge? {
     guard let pr = run.pr, pr.state != "merged", pr.state != "closed" else { return nil }
     let es = run.lang == .es
     if pr.conflicts == true {
-        return ReviewBadge(text: es ? "conflictos" : "conflicts",
+        return ReviewBadge(.conflicts, text: es ? "conflictos" : "conflicts",
                            title: es ? "Tiene conflictos con la base" : "Conflicts with its base", ball: .claude, tone: .problem)
     }
     if let queue = pr.queue {
@@ -176,22 +218,23 @@ public func prReviewBadge(_ run: Run) -> ReviewBadge? {
         }
         let place = queue.position.map { es ? " (\($0).º)" : " (#\($0))" } ?? ""
         let stuck = queue.state == "UNMERGEABLE"
-        return ReviewBadge(text: (es ? "en cola" : "queued") + at,
+        return ReviewBadge(.queue, text: (es ? "en cola" : "queued") + at,
                            title: (es ? "En la merge queue" : "In the merge queue") + place + how,
                            ball: stuck ? .claude : .github, tone: stuck ? .problem : .queued)
     }
     // Changes the review asked for, being made (back in implement, or before that in the PR stage): what GitHub says
     // (waiting on review) is not what goes on.
     if run.rework != nil || (run.prReview != nil && [.running, .waitingAgents, .waitingTests].contains(run.status)) {
-        return ReviewBadge(text: es ? "aplicando cambios" : "applying changes",
+        return ReviewBadge(.rework, text: es ? "aplicando cambios" : "applying changes",
                            title: es ? "Aplicando los cambios del review" : "Applying the review's changes", ball: .claude, tone: .running)
     }
     guard let review = pr.review else { return nil }
     return reviewBadge(review, lang: run.lang)
 }
 
-/// What the review alone says, past conflicts and the merge queue: a failing CI, changes asked, comments to answer, CI
-/// running, ready to merge, or waiting on reviewers.
+/// What the review alone says, past conflicts and the merge queue, as the mod's `reviewStatus`: a failing CI, changes
+/// asked, comments to answer, CI running, the review check running again, people asked to review, the person's call
+/// (the check behind the head), and ready. A PR nobody was asked to review waits on the person, who approves it.
 public func reviewBadge(_ review: Run.Review, lang: Lang) -> ReviewBadge {
     let es = lang == .es
     func people(_ names: [String]) -> String {
@@ -201,35 +244,71 @@ public func reviewBadge(_ review: Run.Review, lang: Lang) -> ReviewBadge {
     }
     if review.checks == "failing" {
         let n = review.failing > 0 ? " (\(review.failing))" : ""
-        return ReviewBadge(text: (es ? "CI falla" : "CI failing") + n,
+        return ReviewBadge(.ciFailing, text: (es ? "CI falla" : "CI failing") + n,
                            title: (es ? "Fallan checks del CI" : "CI checks fail") + n, ball: .claude, tone: .problem)
     }
     if review.decision == "changes_requested" {
         let by = review.changesBy.isEmpty ? "" : " \(es ? "por" : "by") \(people(review.changesBy))"
-        return ReviewBadge(text: es ? "cambios pedidos" : "changes requested",
+        return ReviewBadge(.changes, text: es ? "cambios pedidos" : "changes requested",
                            title: (es ? "Cambios pedidos" : "Changes requested") + by, ball: .claude, tone: .attention)
     }
     if review.unanswered > 0 {
         let n = review.unanswered
         let what = es ? "\(n) \(n == 1 ? "comentario" : "comentarios") sin responder" : "\(n) unanswered \(n == 1 ? "comment" : "comments")"
-        return ReviewBadge(text: es ? "\(n) sin responder" : "\(n) unanswered", title: what.prefix(1).uppercased() + what.dropFirst(),
+        return ReviewBadge(.unanswered, text: es ? "\(n) sin responder" : "\(n) unanswered", title: capitalized(what),
                            ball: .claude, tone: .attention)
     }
     if review.checks == "pending" {
-        return ReviewBadge(text: es ? "CI corriendo" : "CI running", title: es ? "El CI está corriendo" : "CI is running",
+        return ReviewBadge(.ciPending, text: es ? "CI corriendo" : "CI running", title: es ? "El CI está corriendo" : "CI is running",
                            ball: .wait, tone: .running)
     }
     let behind = review.behind ? (es ? " · atrasado con la base" : " · behind its base") : ""
-    if review.decision == "approved" || (review.decision == nil && review.requested.isEmpty) {
-        let by = review.approvedBy.isEmpty ? "" : " \(es ? "por" : "by") \(people(review.approvedBy))"
-        let title = review.decision == "approved"
-            ? (es ? "Aprobado\(by) · listo para mergear" : "Approved\(by) · ready to merge")
-            : (es ? "Listo para mergear" : "Ready to merge")
-        return ReviewBadge(text: es ? "listo" : "ready", title: title + behind, ball: .you, tone: .ready)
+    let gate = review.gate
+    if let gate, gate.state == .running || gate.state == .requested {
+        let on = gate.head.map { " \(es ? "sobre" : "of") \($0)" } ?? ""
+        let what = gate.state == .running
+            ? (es ? "re-review en curso\(on)" : "re-review running\(on)")
+            : (es ? "re-review pedido\(on), sin empezar" : "re-review asked for\(on), not started")
+        return ReviewBadge(.rereview, text: es ? "re-review en curso" : "re-review running", title: capitalized(what) + behind,
+                           ball: .wait, tone: .neutral, actions: [.approve])
     }
-    let from = review.requested.isEmpty ? "" : " \(es ? "de" : "from") \(people(review.requested))"
-    return ReviewBadge(text: es ? "esperando review" : "awaiting review",
-                       title: (es ? "Esperando review" : "Waiting on review") + from + behind, ball: .reviewer, tone: .idle)
+    if !review.requested.isEmpty && review.decision != "approved" {
+        let who = people(review.requested)
+        return ReviewBadge(.review, text: es ? "esperando a \(who)" : "waiting on \(who)",
+                           title: (es ? "Esperando review de \(who)" : "Waiting on review from \(who)") + behind,
+                           ball: .reviewer, tone: .idle)
+    }
+    if let gate, gate.state != .fresh {
+        let what: String
+        switch gate.state {
+        case .stale:
+            what = es
+                ? "commits sin re-revisar: el review vio \(gate.reviewed ?? "?") y el PR está en \(gate.head ?? "?")"
+                : "commits not re-reviewed: the review saw \(gate.reviewed ?? "?") and the PR is at \(gate.head ?? "?")"
+        case .failed:
+            what = es ? "el review no terminó" : "the review did not finish"
+        default:
+            what = es ? "sin review de este commit" : "no review of this commit"
+        }
+        return ReviewBadge(.yourCall, text: es ? "decidís vos" : "your call", title: capitalized(what) + behind,
+                           ball: .you, tone: .yourCall, actions: [.approve, .review])
+    }
+    let verdict = gate?.verdict.map { " (\($0))" } ?? ""
+    let reviewed = gate == nil ? "" : (es ? " · review al día" : " · review up to date") + verdict
+    if review.decision == "approved" {
+        let by = review.approvedBy.isEmpty ? "" : " \(es ? "por" : "by") \(people(review.approvedBy))"
+        return ReviewBadge(.ready, text: es ? "listo para mergear" : "ready to merge",
+                           title: (es ? "Aprobado\(by) · listo para mergear" : "Approved\(by) · ready to merge") + reviewed + behind,
+                           ball: .you, tone: .ready, actions: [.approve])
+    }
+    if review.decision == nil {
+        return ReviewBadge(.ready, text: es ? "listo para mergear" : "ready to merge",
+                           title: (es ? "Listo para mergear" : "Ready to merge") + reviewed + behind,
+                           ball: .you, tone: .ready, actions: [.approve])
+    }
+    return ReviewBadge(.ready, text: es ? "listo para aprobar" : "ready to approve",
+                       title: (es ? "Listo para aprobar" : "Ready to approve") + reviewed + behind,
+                       ball: .you, tone: .ready, actions: [.approve])
 }
 
 /// The card's "PR #120", or "PR" when its number is not known.

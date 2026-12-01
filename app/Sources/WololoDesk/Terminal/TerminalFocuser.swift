@@ -34,20 +34,27 @@ enum TerminalFocuser {
 
     /// `.denied` only when no session was found and a terminal refused a script.
     static func focus(sessionID: String, cwd: String, projectPath: String) async -> FocusResult {
-        guard !cwd.isEmpty || !sessionID.isEmpty else { return .notFound }
-        let (result, app) = await withCheckedContinuation { continuation in
+        await focus(sessionID: sessionID, cwd: cwd, projectPath: projectPath, typing: nil).result
+    }
+
+    /// Brings the session's terminal to the front and, when `typing` is given, types it there followed by Return: only
+    /// in the pane of the session's own Claude Code process (found by its tty), never in one matched by its directory
+    /// alone, which may be a plain shell. `typed` says whether it was typed.
+    static func focus(sessionID: String, cwd: String, projectPath: String, typing: String?) async -> (result: FocusResult, typed: Bool) {
+        guard !cwd.isEmpty || !sessionID.isEmpty else { return (.notFound, false) }
+        let (result, app, typed) = await withCheckedContinuation { continuation in
             queue.async {
                 let tty = sessionTTY(sessionID)
                 log.notice("focus session=\(sessionID, privacy: .public) cwd=\(cwd, privacy: .public) tty=\(tty.isEmpty ? "-" : tty, privacy: .public)")
-                continuation.resume(returning: search(cwd: cwd, projectPath: projectPath, tty: tty))
+                continuation.resume(returning: search(cwd: cwd, projectPath: projectPath, tty: tty, typing: typing))
             }
         }
         if result == .found && app == .ghostty { await releaseKeyWindow() }
-        return result
+        return (result, typed)
     }
 
-    /// The result, and the terminal brought to the front.
-    private static func search(cwd: String, projectPath: String, tty: String) -> (FocusResult, TerminalApp?) {
+    /// The result, the terminal brought to the front, and whether `typing` was typed in it.
+    private static func search(cwd: String, projectPath: String, tty: String, typing: String?) -> (FocusResult, TerminalApp?, Bool) {
         var listings: [TerminalListing] = []
         var denied: TerminalApp?
         for app in TerminalApp.allCases where isRunning(app) {
@@ -62,7 +69,18 @@ enum TerminalFocuser {
         log.notice("listed \(listings.map { "\($0.app.rawValue): \($0.panes.map(\.tty).joined(separator: ","))" }.joined(separator: "; "), privacy: .public)")
         guard let match = matchPane(cwd: cwd, projectPath: projectPath, home: home, tty: tty, in: listings) else {
             log.notice("no pane matched")
-            return (notFound, nil)
+            return (notFound, nil, false)
+        }
+        if let typing, !tty.isEmpty, ttyPath(match.pane.tty) == tty {
+            // The session's own pane: focus it and type there. A terminal whose dictionary lacks the typing command
+            // (a Ghostty before 1.4) fails to compile the script: then it is only focused, and the caller copies the text.
+            let outcome = run(focusScript(match, typing: typing), in: match.app)
+            log.notice("focus and type script: \(String(describing: outcome), privacy: .public)")
+            switch outcome {
+            case .flag(true): return (.found, match.app, true)
+            case .denied: return (.denied(match.app.rawValue), nil, false)
+            case .value, .flag(false), .failed: break
+            }
         }
         log.notice("matched \(match.app.rawValue, privacy: .public) pane=\(match.pane.id, privacy: .public) tty=\(match.pane.tty, privacy: .public) exact=\(match.isExact)")
         // While a window comes to the front, Ghostty can list its windows half-updated and the script fails midway:
@@ -74,9 +92,9 @@ enum TerminalFocuser {
         }
         log.notice("focus script: \(String(describing: outcome), privacy: .public)")
         switch outcome {
-        case .flag(true): return (.found, match.app)
-        case .denied: return (.denied(match.app.rawValue), nil)
-        case .value, .flag(false), .failed: return (notFound, nil)
+        case .flag(true): return (.found, match.app, false)
+        case .denied: return (.denied(match.app.rawValue), nil, false)
+        case .value, .flag(false), .failed: return (notFound, nil, false)
         }
     }
 
@@ -158,8 +176,14 @@ enum TerminalFocuser {
         }
     }
 
-    private static func focusScript(_ match: PaneMatch) -> String {
+    /// `typing` is typed in the pane after it is focused, then Return: iTerm2's `write text` ends the line itself,
+    /// Ghostty's `input text` pastes it and `send key "enter"` submits it.
+    private static func focusScript(_ match: PaneMatch, typing: String? = nil) -> String {
         let id = appleScriptString(match.pane.id)
+        let iTermTyping = typing.map { "\n                                tell s to write text \(appleScriptString($0))" } ?? ""
+        let ghosttyTyping = typing.map {
+            "\n                                input text \(appleScriptString($0)) to theTerm\n                                send key \"enter\" to theTerm"
+        } ?? ""
         switch match.app {
         case .iTerm2:
             return """
@@ -171,7 +195,7 @@ enum TerminalFocuser {
                                 tell t to select
                                 tell s to select
                                 tell w to select
-                                activate
+                                activate\(iTermTyping)
                                 return true
                             end if
                         end repeat
@@ -196,7 +220,7 @@ enum TerminalFocuser {
                                 set theTerm to contents of term
                                 activate window theWindow
                                 select tab theTab
-                                focus theTerm
+                                focus theTerm\(ghosttyTyping)
                                 return true
                             end if
                         end repeat

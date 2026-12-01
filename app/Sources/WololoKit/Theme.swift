@@ -213,6 +213,9 @@ public struct ThemeFile: Codable, Equatable, Sendable {
         public var columns: Columns<Column>?
         public var bar: Bar?
         public var ci: CI?
+        /// The PR states that wait on the person: ready to approve, and their call. A theme that leaves it out, as the
+        /// ones written before them, takes the base theme's.
+        public var review: Review?
 
         public init() {}
 
@@ -252,6 +255,11 @@ public struct ThemeFile: Codable, Equatable, Sendable {
             public var passing: String?
             public var failing: String?
             public var none: String?
+        }
+
+        public struct Review: Codable, Equatable, Sendable {
+            public var ready: String?
+            public var yourCall: String?
         }
     }
 
@@ -498,6 +506,13 @@ public struct ThemeSpec: Equatable, Sendable {
         public var none: RGBA
     }
 
+    /// The PR states that wait on the person: `ready` to approve (and merge), and `yourCall`, approving with the
+    /// project's review behind the head commit.
+    public struct ReviewColors: Equatable, Sendable {
+        public var ready: RGBA
+        public var yourCall: RGBA
+    }
+
     public struct Colors: Equatable, Sendable {
         public var ground: RGBA
         public var sidebar: RGBA
@@ -529,6 +544,7 @@ public struct ThemeSpec: Equatable, Sendable {
         public var columns: PerColumn<ColumnColor>
         public var bar: Bar
         public var ci: CIColors
+        public var review: ReviewColors
     }
 
     public struct FontSpec: Equatable, Sendable {
@@ -730,7 +746,8 @@ extension ThemeSpec {
                     finished: ColumnColor(icon: success, title: heading)
                 ),
                 bar: Bar(fill: .status, track: RGBA(hex: 0x2A2F3A)),
-                ci: CIColors(pending: warning, passing: success, failing: error, none: muted)
+                ci: CIColors(pending: warning, passing: success, failing: error, none: muted),
+                review: ReviewColors(ready: RGBA(hex: 0x3DDC97), yourCall: warning)
             ),
             fonts: Fonts(
                 display: FontSpec(family: nil, file: nil, weight: 600, tracking: 0),
@@ -895,6 +912,10 @@ private final class ThemeResolver {
                 passing: try c(file.ci?.passing, base.ci.passing, "ci.passing"),
                 failing: try c(file.ci?.failing, base.ci.failing, "ci.failing"),
                 none: try c(file.ci?.none, base.ci.none, "ci.none")
+            ),
+            review: ThemeSpec.ReviewColors(
+                ready: try c(file.review?.ready, base.review.ready, "review.ready"),
+                yourCall: try c(file.review?.yourCall, base.review.yourCall, "review.yourCall")
             )
         )
     }

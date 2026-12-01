@@ -60,7 +60,7 @@ import {
   type PrReview,
 } from './model'
 import { connections, maxConnections } from './postgres'
-import { GITHUB_BODY_LIMIT, type PublishKind, decide, ghArgs, isIssueWrite, isWololoRepo, PR_STATE_QUERY, prComments, prState, REVIEW_THREADS_QUERY, threadOf, urlIn, wololoMention } from './github'
+import { askedCommand, GITHUB_BODY_LIMIT, PERSON_ONLY, type PublishKind, decide, ghArgs, isIssueWrite, isWololoRepo, PR_STATE_QUERY, prComments, prState, REVIEW_THREADS_QUERY, threadOf, urlIn, wololoMention } from './github'
 import {
   type PolicyContext,
   commandRules,
@@ -190,6 +190,11 @@ let live: Live = { isTurnRunning: false, question: null, permission: null }
 let lastCompactionAt = 0
 let compactAsked = false
 let priorUserAt: number | null = null
+// What the person's latest message asked for among the GitHub writes only they start (/wololo approve, /wololo review): the run
+// may make those writes until their next message, and never otherwise.
+let personAsked: 'approve' | 'review' | null = null
+// The person closed the run's pane: no later prompt opens it again on its own.
+let paneDismissed = false
 let lastTurnEndAt = 0
 let reorient = false
 let historyCache: Entry[] | undefined
@@ -928,14 +933,16 @@ function paneLine(els: Els, line: Line | Array<Line[number] & { inverse?: boolea
       </Text>
     )
   return (
-    <Text wrap="truncate-end">
+    <Text wrap="truncate-end" mono={isTable}>
       {line.map(part =>
         'href' in part && part.href ? (
           <els.Link href={part.href}>
-            <Text color={paneColor(part.tone ?? 'text')}>{part.text}</Text>
+            <Text color={paneColor(part.tone ?? 'text')} mono={isTable}>
+              {part.text}
+            </Text>
           </els.Link>
         ) : (
-          <Text color={paneColor(part.tone ?? 'text')} bold={part.bold} inverse={'inverse' in part ? part.inverse : undefined}>
+          <Text color={paneColor(part.tone ?? 'text')} bold={part.bold} mono={isTable} inverse={'inverse' in part ? part.inverse : undefined}>
             {part.text}
           </Text>
         ),
@@ -1963,7 +1970,7 @@ async function checkMergeState($: Engine, n: number, view: unknown) {
       })
       .catch(() => undefined)
     if (ran && ran.exitCode === 0) {
-      const state = prState(parseJson(ran.stdout.trim() || 'null').value, await viewerLogin($))
+      const state = prState(parseJson(ran.stdout.trim() || 'null').value, await viewerLogin($), config.review.gate)
       if (state) {
         if (state.queue !== undefined) queue = state.queue
         review = state.review
@@ -2193,6 +2200,7 @@ async function togglePane($: Engine, input: Record<string, unknown>): Promise<st
     await $.ui.close({ id: PANE })
     return ok({ open: false })
   }
+  paneDismissed = false
   const opened = await $.ui.open({ id: PANE, title: run ? `wololo · ${run.id}` : 'wololo', backgroundColor: PANE_BACKGROUND })
   return ok({ open: true, placed: opened })
 }
@@ -2316,11 +2324,14 @@ const TOOLS: ReadonlyArray<{ name: string; description: string; inputSchema: Rec
   {
     name: 'publish',
     description:
-      'The only way a run writes to GitHub. pr_ready marks the run\'s draft pull request ready for review (number, or the run\'s PR; no body_file) and records pr.ready. pr_reply answers a comment on a line of the pull request inside its thread (number, comment_id, body_file), and with resolve: true also marks that thread resolved. The other kinds send body_file as an issue body, an issue comment, a new issue, a new pull request, the body of an open pull request or a comment on it. When the text is longer than GitHub accepts, it sends nothing and asks for summary_file: then it publishes the summary and the full text stays in body_file. For issue writes it does nothing when the config says spec.to_github is false, and says so, unless person_asked is true. Outside wololo\'s own repository it sends nothing whose title, head branch or text names wololo, unless person_asked is true.',
+      'The only way a run writes to GitHub. pr_approve, pr_merge and pr_rerun work only right after the person typed /wololo approve (approve, then merge) or /wololo review (rerun), never on the run\'s own initiative: pr_approve approves the run\'s PR as config.review.gate.approve says, pr_merge merges it (into the merge queue or with config.review.gate.merge\'s method), pr_rerun posts config.review.gate.rerun to ask the project\'s review to look again; number is the run\'s PR when left out, no body_file. pr_ready marks the run\'s draft pull request ready for review (number, or the run\'s PR; no body_file) and records pr.ready. pr_reply answers a comment on a line of the pull request inside its thread (number, comment_id, body_file), and with resolve: true also marks that thread resolved. The other kinds send body_file as an issue body, an issue comment, a new issue, a new pull request, the body of an open pull request or a comment on it. When the text is longer than GitHub accepts, it sends nothing and asks for summary_file: then it publishes the summary and the full text stays in body_file. For issue writes it does nothing when the config says spec.to_github is false, and says so, unless person_asked is true. Outside wololo\'s own repository it sends nothing whose title, head branch or text names wololo, unless person_asked is true.',
     inputSchema: {
       type: 'object',
       properties: {
-        kind: { type: 'string', enum: ['issue_body', 'issue_comment', 'issue_create', 'pr_create', 'pr_body', 'pr_comment', 'pr_reply', 'pr_ready'] },
+        kind: {
+          type: 'string',
+          enum: ['issue_body', 'issue_comment', 'issue_create', 'pr_create', 'pr_body', 'pr_comment', 'pr_reply', 'pr_ready', 'pr_approve', 'pr_rerun', 'pr_merge'],
+        },
         body_file: { type: 'string' },
         summary_file: { type: 'string', description: 'A short version, for when body_file does not fit.' },
         number: { type: 'number', description: 'Issue number for issue_body and issue_comment; pull request number for pr_body, pr_comment and pr_reply.' },
@@ -2355,6 +2366,7 @@ async function publish($: Engine, input: Record<string, unknown>): Promise<strin
     })
   }
   if (kind === 'pr_ready') return markReady($, typeof input.number === 'number' ? input.number : (run.pr?.number ?? undefined))
+  if (PERSON_ONLY[kind]) return personWrite($, kind, typeof input.number === 'number' ? input.number : (run.pr?.number ?? undefined))
   const bodyFile = String(input.body_file ?? '')
   const body = await readText($, bodyFile)
   if (body === undefined) return fail(`Cannot read body_file ${bodyFile}.`)
@@ -2418,6 +2430,28 @@ async function resolveThread($: Engine, number: number, commentId: number): Prom
   if (thread.isResolved) return true
   const done = await gh(['api', 'graphql', '-f', 'query=mutation($t:ID!){resolveReviewThread(input:{threadId:$t}){thread{isResolved}}}', '-f', `t=${thread.id}`])
   return done.exitCode === 0 ? true : `resolving the thread failed: ${done.stderr.trim().slice(-500)}`
+}
+
+// Approves, merges or asks the review again on the run's PR: only what the person's latest message asked for, as PERSON_ONLY maps it.
+async function personWrite($: Engine, kind: PublishKind, number: number | undefined): Promise<string> {
+  const needs = PERSON_ONLY[kind]
+  if (personAsked !== needs) {
+    return ok({
+      published: false,
+      reason: `${kind} is the person's to start: it goes only right after they type /wololo ${needs}. Tell them what is ready and let them decide.`,
+    })
+  }
+  const gate = config.review.gate
+  const comment = kind === 'pr_approve' ? gate.approve.trim() : kind === 'pr_rerun' ? gate.rerun.trim() : ''
+  const args = ghArgs({ kind, number, comment: comment || undefined, merge: gate.merge }, '')
+  if (typeof args === 'string') return fail(args)
+  const ran = await $.process
+    .run(['gh', ...args], { cwd: workdir(), timeoutMs: 60_000 })
+    .catch(error => ({ exitCode: 1, stdout: '', stderr: String(error), isStdoutTruncated: false, isStderrTruncated: false }))
+  if (ran.exitCode !== 0) return fail(`gh ${args.slice(0, 2).join(' ')} failed: ${ran.stderr.trim().slice(-1_000)}`)
+  const url = urlIn(`${ran.stdout}\n${ran.stderr}`)
+  await emit($, 'github.published', { kind, mode: 'full', url, file: '', length: comment.length })
+  return ok({ published: true, kind, number, ...(comment ? { comment } : {}), url })
 }
 
 // A draft PR made ready by the mod itself, so it does not hang on a permission prompt for `gh pr ready` the way a shell command can.
@@ -3002,10 +3036,15 @@ export const register: Register = (on, options) => {
       if (!run || run.outcome) return
       await noteNotifications($, e.text)
       if (!e.isMeta && e.origin?.kind === 'composer') {
+        personAsked = askedCommand(e.text)
         priorUserAt = run.last_user_at
         run.last_user_at = await nowSeconds($)
         isDirty = true
         await liftBlock($, 'message')
+        // Opened unasked at the run's start or resume, the pane waits undrawn in a narrow window (the desktop app's
+        // chat): opened again behind the person's own prompt, the surface places it at any width.
+        if (config.view.pane === 'auto' && !paneDismissed && !(await isPaneShown($)))
+          void $.ui.open({ id: PANE, title: `wololo · ${run.id}`, backgroundColor: PANE_BACKGROUND }).catch(() => undefined)
       }
       const notice = pauseNotice()
       const context = [contextLine(), ...(reorient ? [orientation()] : []), ...(notice ? [notice] : [])]
@@ -3355,6 +3394,7 @@ export const register: Register = (on, options) => {
   on('ui.close', async ($, e, next) => {
     const closed = await next(e)
     if (e.id === PANE) $.ui.invalidate('ui.render')
+    if (e.id === PANE && e.origin.kind === 'person') paneDismissed = true
     if (e.id === CONFIG_PANE && e.origin.kind === 'person') {
       await quietly(async () => {
         const dialog = await read($, dialogAtom)

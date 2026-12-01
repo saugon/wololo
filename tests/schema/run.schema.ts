@@ -755,6 +755,76 @@ export default {
             },
             "behind": {
               "type": "boolean"
+            },
+            "gate": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "description": "Where the project's review check (config.review.gate.check) stands on the head commit: fresh (it reviewed this commit), stale (the head moved on), running, requested (asked for, not started), failed, or missing; the short shas it reviewed and of the head, the check's title, and when the state began.",
+              "properties": {
+                "state": {
+                  "enum": [
+                    "fresh",
+                    "stale",
+                    "running",
+                    "requested",
+                    "failed",
+                    "missing"
+                  ]
+                },
+                "reviewed": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "head": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "verdict": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "triage": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "How the run answered the latest round of the review check: the commit that round saw, how many findings it fixed and how many it argued, the commit with the fixes, and when.",
+          "properties": {
+            "reviewed": {
+              "type": "string"
+            },
+            "fixed": {
+              "type": "integer"
+            },
+            "justified": {
+              "type": "integer"
+            },
+            "commit": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "at": {
+              "type": "number"
             }
           }
         }

@@ -69,6 +69,8 @@ Follow and steer it:
 /wololo panel        # the side pane
 /wololo pause        # stop after the current step
 /wololo resume       # pick it up again, here or in another session
+/wololo approve      # approve the run's PR and merge it
+/wololo review       # ask the project's PR review to look again (it costs; never automatic)
 /wololo done         # end a run in review
 /wololo cancel
 ```

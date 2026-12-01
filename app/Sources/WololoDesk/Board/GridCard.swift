@@ -3,7 +3,8 @@ import WololoKit
 
 /// A run in the grid: on the left the status, how long ago it changed and the terminal button, the title, what the run
 /// is doing and, at the bottom, its origin and agents; on the right every stage, the ones done, the current one lit
-/// and the ones to come faint.
+/// and the ones to come faint. In review, the status is the PR's ("Listo para aprobar"), the right column the review's
+/// checklist, and a PR that waits on the person gets its buttons and a light running around the card.
 struct GridCard: View {
     /// The full card's width, with its stage column; `compactMinWidth` the one without it.
     static let minWidth: CGFloat = 480
@@ -19,6 +20,8 @@ struct GridCard: View {
     let goToTerminal: () -> Void
     /// Gives the run a title of the person's; nil goes back to its own.
     var rename: (String?) -> Void = { _ in }
+    /// A review button: types its command in the run's session.
+    var act: (ReviewAction) -> Void = { _ in }
 
     @State private var isHovered = false
     @State private var isEditingTitle = false
@@ -27,18 +30,26 @@ struct GridCard: View {
     var body: some View {
         let status = effectiveStatus(run, now: now)
         let style = theme.style(status, of: run)
+        let review = reviewPillBadge(run, status: status)
+        let checklist = status == .inReview && run.pr != nil
         HStack(spacing: 0) {
-            summary(status, color: style.color, activityColor: style.activity)
+            summary(status, review: review, color: style.color, activityColor: style.activity)
                 .padding(.horizontal, 16)
                 .padding(.top, 14)
                 .padding(.bottom, 12)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             theme.cardDivider.frame(width: 1)
-            stages(color: style.color)
-                .padding(.horizontal, isCompact ? 10 : 14)
-                .padding(.vertical, 14)
-                .frame(width: isCompact ? 74 : 168, alignment: .topLeading)
-                .frame(maxHeight: .infinity, alignment: .top)
+            Group {
+                if checklist {
+                    ReviewChecklistView(run: run, title: checklistTitle, isCompact: isCompact)
+                } else {
+                    stages(color: style.color)
+                }
+            }
+            .padding(.horizontal, isCompact ? 10 : 14)
+            .padding(.vertical, 14)
+            .frame(width: isCompact ? 74 : checklist ? 200 : 168, alignment: .topLeading)
+            .frame(maxHeight: .infinity, alignment: .top)
         }
         .frame(maxWidth: .infinity)
         .frame(height: Self.height)
@@ -51,6 +62,7 @@ struct GridCard: View {
                         .strokeBorder(border, lineWidth: isSelected ? 1.5 : 1)
                 )
         }
+        .reviewBeam(review.flatMap { $0.waitsOnPerson && !isSelected ? theme.review($0.tone).color : nil }, cornerRadius: theme.r(12))
         .overlay {
             if theme.frameImage != nil && isSelected {
                 Rectangle().strokeBorder(theme.focus, lineWidth: 2)
@@ -70,6 +82,12 @@ struct GridCard: View {
         .accessibilityAction(named: "Abrir el PR") {
             if let url = prURL(run) { NSWorkspace.shared.open(url) }
         }
+        // And so are the review's buttons.
+        .accessibilityActions {
+            ForEach(reviewPillBadge(run, status: status)?.actions ?? [], id: \.self) { action in
+                Button(action.command) { act(action) }
+            }
+        }
     }
 
     private var border: Color {
@@ -77,19 +95,28 @@ struct GridCard: View {
         return isHovered ? theme.borderHover : theme.border
     }
 
-    private func summary(_ status: RunStatus, color: Color, activityColor: Color) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+    /// "REVIEW · ETAPA 9/9", or "9/9" narrow.
+    private var checklistTitle: String {
+        let progress = RunProgress(run, now: now)
+        return isCompact ? progress.shortText : "REVIEW · \(run.lang == .es ? "ETAPA" : "STAGE") \(progress.shortText)"
+    }
+
+    private func summary(_ status: RunStatus, review: ReviewBadge?, color: Color, activityColor: Color) -> some View {
+        let pill: (color: Color, background: Color) = review.map { theme.review($0.tone) } ?? (color, color.opacity(0.14))
+        let hasButtons = review.map { !$0.actions.isEmpty } ?? false
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
                 HStack(spacing: 6) {
-                    Circle().fill(color).frame(width: 6, height: 6)
-                    Text(status.label(run.lang))
+                    Circle().fill(pill.color).frame(width: 6, height: 6)
+                    Text(review?.label ?? status.label(run.lang))
                         .font(theme.font(.body, size: 12.5, weight: .semibold))
-                        .foregroundStyle(color)
+                        .foregroundStyle(pill.color)
                         .lineLimit(1)
                 }
                 .padding(.horizontal, 9)
                 .padding(.vertical, 4)
-                .background(color.opacity(0.14), in: Capsule())
+                .background(pill.background, in: Capsule())
+                .help(review?.title ?? "")
                 Text(ago(run.updatedAt, now: now, lang: run.lang))
                     .font(theme.font(.body, size: 12.5))
                     .foregroundStyle(theme.muted)
@@ -111,11 +138,14 @@ struct GridCard: View {
                     .font(theme.font(.body, size: 13.5))
                     .foregroundStyle(activityColor)
                     .lineSpacing(2)
-                    .lineLimit(4)
+                    .lineLimit(hasButtons ? 2 : 4)
                     .truncationMode(.tail)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
+            if let review, hasButtons {
+                ReviewButtons(badge: review, lang: run.lang, act: act)
+            }
             theme.cardDivider.frame(height: 1)
             // What does not fit goes, the agents first, then the project beside the PR: a footer wider than the card
             // would push it over the next one.
@@ -147,7 +177,6 @@ struct GridCard: View {
                     .truncationMode(.middle)
                     .help(run.project.branch ?? run.project.display)
             }
-            if let badge = prReviewBadge(run) { ReviewBadgeView(badge: badge, size: 11.5) }
             Spacer(minLength: 0)
             if showsAgents, let agents = agentsLabel(run, now: now) {
                 Text(agents)
@@ -164,7 +193,9 @@ struct GridCard: View {
         let progress = RunProgress(run, now: now)
         let current = progress.stageNumber - 1
         let isDone = effectiveStatus(run, now: now) == .done
-        return VStack(alignment: .leading, spacing: 9) {
+        // Back at work on the review's findings: why, under the current stage.
+        let rework = isCompact ? nil : run.rework.flatMap { $0.reason.isEmpty ? nil : $0.reason }
+        return VStack(alignment: .leading, spacing: rework == nil ? 9 : 7) {
             Text(isCompact ? progress.shortText : "\(run.lang == .es ? "ETAPA" : "STAGE") \(progress.shortText)")
                 .font(theme.font(.body, size: 11, weight: .semibold))
                 .tracking(0.8)
@@ -187,6 +218,16 @@ struct GridCard: View {
                         .font(theme.font(.body, size: 12.5, weight: isCurrent ? .bold : .regular))
                         .foregroundStyle(isCurrent ? theme.title : isPast ? theme.secondary : theme.faint)
                         .lineLimit(1)
+                }
+                if isCurrent, let rework {
+                    Text(rework)
+                        .font(theme.font(.body, size: 11))
+                        .foregroundStyle(theme.style(.running).color)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.leading, 22)
+                        .padding(.top, -4)
+                        .help(rework)
                 }
             }
         }
@@ -217,40 +258,6 @@ struct GridCard: View {
             ago(run.updatedAt, now: now, lang: run.lang),
         ]
         return parts.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
-    }
-}
-
-/// Where the PR's review stands, as a small capsule beside it: "conflictos" or "CI falla" in the failing colour,
-/// "2 sin responder" in the waiting one, "listo" in the finished one, "en cola · 2" in the accent, the rest muted.
-struct ReviewBadgeView: View {
-    let badge: ReviewBadge
-    let size: CGFloat
-
-    @Environment(\.theme) private var theme
-
-    var body: some View {
-        let color = self.color
-        Text(badge.text)
-            .font(theme.font(.body, size: size, weight: .semibold))
-            .foregroundStyle(color)
-            .lineLimit(1)
-            .fixedSize()
-            .padding(.horizontal, 6)
-            .padding(.vertical, 1)
-            .background(color.opacity(0.14), in: Capsule())
-            .help(badge.title)
-            .accessibilityLabel(badge.title)
-    }
-
-    private var color: Color {
-        switch badge.tone {
-        case .problem: return theme.ci(.failing)
-        case .attention: return theme.style(.waitingUser).color
-        case .running: return theme.ci(.pending)
-        case .ready: return theme.style(.done).color
-        case .queued: return theme.accent
-        case .idle: return theme.muted
-        }
     }
 }
 

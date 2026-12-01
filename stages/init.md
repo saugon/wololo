@@ -9,6 +9,7 @@ Goal: a project config at `project_config_path` (from `get` scope `config`), out
    - **Agents**: the repository's own, in `.claude/agents/*.md`.
    - **Base branch**: `git symbolic-ref refs/remotes/origin/HEAD`, or `gh repo view --json defaultBranchRef`.
    - **PR template**: `.github/pull_request_template.md`.
+   - **A review of the PR**: a workflow in `.github/workflows/` that reviews each PR (an AI review) and leaves a check on its head commit, the comment that runs it again (`/review`), and a workflow that approves a PR for its author on a comment (`/approve`). Also whether the base branch has a merge queue (`gh api graphql` on `repository.mergeQueue(branch:)`).
    - **A delivery runner**: a tool of the project's that already takes an issue to a PR (plans, verifies, publishes, follows CI), such as `make agent.*` targets or an agent runner script. Read the docs the instructions point to (a how-we-work guide links its runner's doc), not only the CLAUDE.md files. It is one wololo can hand points to when it speaks wololo's protocol: a JSON answer `{ok, state, waiting_on, unblock, code, message, data}` (often behind `JSON=1` or `--json`) and exit codes 0 (done), 1 (refused), 2 (waits on a person), 3 (goes on by itself). Note which of its commands plan, adopt or verify a branch, publish, and step or report a run, which values one command gives the next (a confirm hash, a run id), which take longer than ten minutes, and the states in which it waits on a reviewer or a merger. Read; never run it during init.
 3. **Propose a JSON** holding only what differs from `defaults`:
    - `tests`:
@@ -26,6 +27,7 @@ Goal: a project config at `project_config_path` (from `get` scope `config`), out
    - `commands.login`: how to log in for screenshots, using the demo credentials;
    - `paths.context`: the docs that matter for defining work, such as a how-we-work guide or specs;
    - `pr.base`;
+   - `review.gate`, when the project has a review of the PR: `check` (the check's name), `rerun` (the comment that runs it again), `approve` (the comment that self-approves, empty when there is none), `merge` (`queue` with a merge queue, else the method the repository allows);
    - `project_agents`: a role mapped to a repository agent;
    - `debate.risk_signals`: the risky domain words the project uses.
    - `adapters`, only when a runner that speaks the protocol was found: one entry per point it takes (`plan`, `item`, `pr` with `replaces: true` when it publishes, `poll` while it follows the PR on its own), built from its documented commands as in README.md's **Adapters** section, with `capture` for the values one command passes the next, `background` with a `status` command for the long ones, and `accept_states` for the states that wait on a person. Alongside it: `spec.to_github: false` when the runner owns the issue's spec, `env.unset` for the variables the runner sets per instance itself, and `mirror` when it can list the runs it drives on its own. Take each command and field from the runner's doc; when the doc leaves one unclear, leave that point out and say so in one line rather than guess.

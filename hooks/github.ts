@@ -1,8 +1,32 @@
-import type { PrReview } from './model'
+import type { PrGate, PrReview } from './model'
 
 export const GITHUB_BODY_LIMIT = 65_000
 
-export type PublishKind = 'issue_body' | 'issue_comment' | 'issue_create' | 'pr_create' | 'pr_body' | 'pr_comment' | 'pr_reply' | 'pr_ready'
+export type PublishKind =
+  | 'issue_body'
+  | 'issue_comment'
+  | 'issue_create'
+  | 'pr_create'
+  | 'pr_body'
+  | 'pr_comment'
+  | 'pr_reply'
+  | 'pr_ready'
+  | 'pr_approve'
+  | 'pr_rerun'
+  | 'pr_merge'
+
+// The writes only the person starts, with /wololo approve or /wololo review: never the run on its own.
+export const PERSON_ONLY: Partial<Record<PublishKind, 'approve' | 'review'>> = { pr_approve: 'approve', pr_merge: 'approve', pr_rerun: 'review' }
+
+// The /wololo subcommand a prompt the person typed starts, among those that write to GitHub: as typed ("/wololo approve") or as
+// Claude Code passes a slash command on (<command-name>/wololo</command-name> … <command-args>approve</command-args>).
+export function askedCommand(text: string): 'approve' | 'review' | null {
+  const typed = /^\s*\/wololo\s+(approve|review)\b/i.exec(text)
+  if (typed) return typed[1]?.toLowerCase() === 'approve' ? 'approve' : 'review'
+  if (!/<command-name>\/?wololo<\/command-name>/.test(text)) return null
+  const args = /<command-args>\s*(approve|review)\b/i.exec(text)
+  return args ? (args[1]?.toLowerCase() === 'approve' ? 'approve' : 'review') : null
+}
 
 // The writes spec.to_github governs: what the run puts on the issue.
 export function isIssueWrite(kind: PublishKind): boolean {
@@ -36,6 +60,10 @@ export type PublishTarget = {
   draft?: boolean
   // pr_reply: the id of the line comment answered (GitHub's numeric id, as `gh api repos/{owner}/{repo}/pulls/<n>/comments` gives it).
   commentId?: number
+  // pr_approve, pr_rerun: the comment that does it (config.review.gate.approve, .rerun); pr_approve without one approves with gh.
+  comment?: string
+  // pr_merge: into the merge queue, or with a method.
+  merge?: 'queue' | 'squash' | 'merge' | 'rebase'
 }
 
 export function ghArgs(target: PublishTarget, file: string): string[] | string {
@@ -61,6 +89,17 @@ export function ghArgs(target: PublishTarget, file: string): string[] | string {
         : 'pr_reply needs number and comment_id.'
     case 'pr_ready':
       return target.number ? ['pr', 'ready', String(target.number)] : 'pr_ready needs number.'
+    case 'pr_approve':
+      if (!target.number) return 'pr_approve needs number.'
+      return target.comment ? ['pr', 'comment', String(target.number), '--body', target.comment] : ['pr', 'review', String(target.number), '--approve']
+    case 'pr_rerun':
+      if (!target.number) return 'pr_rerun needs number.'
+      return target.comment ? ['pr', 'comment', String(target.number), '--body', target.comment] : 'config.review.gate.rerun is empty: this project has no comment that asks for its review again.'
+    case 'pr_merge': {
+      if (!target.number) return 'pr_merge needs number.'
+      const method = target.merge ?? 'squash'
+      return method === 'queue' ? ['pr', 'merge', String(target.number)] : ['pr', 'merge', String(target.number), `--${method}`]
+    }
   }
 }
 
@@ -128,13 +167,13 @@ export function threadOf(pr: unknown, commentId: number): { id: string; isResolv
 // One query for what the PR card shows: its merge queue entry and where its review stands.
 export const PR_STATE_QUERY = `query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){
 mergeQueueEntry{position state}
-reviewDecision mergeStateStatus
+headRefOid reviewDecision mergeStateStatus
 reviewRequests(first:20){nodes{requestedReviewer{__typename ... on User{login} ... on Team{slug} ... on Bot{login}}}}
 latestReviews(first:30){nodes{state author{__typename login}}}
 reviews(last:30){nodes{body createdAt author{__typename login}}}
-comments(last:30){nodes{createdAt author{__typename login}}}
+comments(last:30){nodes{createdAt body author{__typename login}}}
 reviewThreads(first:100){nodes{isResolved comments(last:20){nodes{author{__typename login}}}}}
-commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:100){nodes{__typename ... on CheckRun{status conclusion} ... on StatusContext{state}}}}}}}
+commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:100){nodes{__typename ... on CheckRun{name status conclusion title startedAt completedAt externalId} ... on StatusContext{state}}}}}}}
 }}}`
 
 type Author = { login: string; bot: boolean }
@@ -155,7 +194,50 @@ const FAILED = new Set(['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED', 'ACTION_RE
 // PR_STATE_QUERY's pullRequest. A conversation is unanswered when its last word is not `viewer`'s: an open review thread
 // whoever wrote last, reviewing bots such as Devin or Codex too; the PR's own comments and reviews with bots aside, which
 // there are mostly deploys and coverage. With no viewer known, none is counted. Null when `pr` is not a pull request.
-export function prState(pr: unknown, viewer: string | null): { queue: { position: number | null; state: string } | null | undefined; review: PrReview } | null {
+// The project's own review, as config.review.gate names it: the check it leaves on the head commit, and the comment that asks for it again.
+export type GateConfig = { check: string; rerun: string }
+
+const SHA = /^[0-9a-f]{7,40}$/
+const UNFINISHED = new Set(['CANCELLED', 'TIMED_OUT', 'STARTUP_FAILURE', 'STALE'])
+
+// Where the review check stands on the head commit (see PrGate). The commit it reviewed is its external id when that is a sha (a
+// check carried over to a later commit keeps the one it saw), else the head. A comment of the viewer's that asks for the review
+// again, newer than the check's end, makes it requested until the check starts. Null when no check is configured.
+export function gateState(pr: Record<string, unknown>, viewer: string | null, gate: GateConfig): PrGate | null {
+  if (!gate.check) return null
+  const head = typeof pr.headRefOid === 'string' && SHA.test(pr.headRefOid) ? pr.headRefOid : null
+  const short = (sha: string | null) => (sha ? sha.slice(0, 7) : null)
+  const commit = nodes(pr.commits)[0]
+  const rollup = isObject(commit) && isObject(commit.commit) && isObject(commit.commit.statusCheckRollup) ? commit.commit.statusCheckRollup : null
+  const check = nodes(rollup?.contexts)
+    .filter(isObject)
+    .filter(c => c.__typename === 'CheckRun' && c.name === gate.check)
+    .sort((a, b) => String(a.startedAt ?? '').localeCompare(String(b.startedAt ?? '')))
+    .at(-1)
+  const rerun = gate.rerun.trim()
+  const asked =
+    rerun && viewer
+      ? nodes(pr.comments)
+          .filter(isObject)
+          .filter(c => author(c)?.login === viewer && typeof c.body === 'string' && c.body.trim().split(/\s+/)[0] === rerun)
+          .map(c => String(c.createdAt))
+          .sort()
+          .at(-1) ?? null
+      : null
+  const text = (x: unknown) => (typeof x === 'string' && x ? x : null)
+  const base = { head: short(head), verdict: check ? text(check.title) : null }
+  if (!check) return asked ? { ...base, state: 'requested', reviewed: null, at: asked } : { ...base, state: 'missing', reviewed: null, at: null }
+  if (check.status !== 'COMPLETED') return { ...base, state: 'running', reviewed: short(head), at: text(check.startedAt) }
+  const ended = text(check.completedAt)
+  if (asked && asked > (ended ?? '')) return { ...base, state: 'requested', reviewed: null, at: asked }
+  const external = text(check.externalId)
+  const reviewed = external && SHA.test(external) ? external : head
+  if (UNFINISHED.has(String(check.conclusion))) return { ...base, state: 'failed', reviewed: short(reviewed), at: ended }
+  const isHead = !!reviewed && !!head && (head.startsWith(reviewed) || reviewed.startsWith(head))
+  return { ...base, state: isHead ? 'fresh' : 'stale', reviewed: short(reviewed), at: ended }
+}
+
+export function prState(pr: unknown, viewer: string | null, gate: GateConfig = { check: '', rerun: '' }): { queue: { position: number | null; state: string } | null | undefined; review: PrReview } | null {
   if (!isObject(pr)) return null
   const entry = pr.mergeQueueEntry
   const queue =
@@ -211,6 +293,7 @@ export function prState(pr: unknown, viewer: string | null): { queue: { position
       checks,
       failing,
       behind: pr.mergeStateStatus === 'BEHIND',
+      ...(gate.check ? { gate: gateState(pr, viewer, gate) } : {}),
     },
   }
 }

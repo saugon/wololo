@@ -1,4 +1,4 @@
-import { type Lang, type RunEvent, STAGES, type StageId, isPrReview, mergeStateText, reviewStatus, roleName } from './model'
+import { type Lang, type RunEvent, STAGES, type StageId, isPrReview, mergeStateText, reviewStatus, roleName, triageText } from './model'
 
 export type Entry = { ts: number; icon: string; text: string; isMajor: boolean }
 
@@ -158,6 +158,8 @@ function describe(ev: RunEvent, lang: Lang): Entry[] {
       const review = isPrReview(d.review) ? reviewStatus({ review: d.review }, lang) : null
       return review ? one(review.tone === 'error' ? '✕' : review.ball === 'you' ? '✓' : '·', `PR ${review.text}`) : []
     }
+    case 'pr.findings_triaged':
+      return one('✓', `PR ${triageText(d, lang)}`)
     case 'pr.commented': {
       const by = Array.isArray(d.authors) ? d.authors.map(String).join(', ') : ''
       return one('·', es ? `Comentarios nuevos en el PR: ${str(d.count)}${by ? ` de ${by}` : ''}` : `New comments on the PR: ${str(d.count)}${by ? ` by ${by}` : ''}`)

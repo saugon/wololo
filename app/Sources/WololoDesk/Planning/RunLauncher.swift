@@ -21,17 +21,29 @@ enum RunLauncher {
     /// Launches being started, by folder and command, so a second click while the first runs does not open twice.
     private static var pending: Set<String> = []
 
-    static func launch(command: String, folder: String, state: AppState) {
+    /// `followUp` is what to type once the session started (a review card's `/wololo approve` after `/wololo resume`):
+    /// it cannot go in the same line, so it goes to the pasteboard once the line is in the terminal, or is named in the
+    /// toast when the line itself had to be copied.
+    static func launch(command: String, folder: String, state: AppState, followUp: String? = nil) {
         let key = folder + "\n" + command
         guard !pending.contains(key) else { return }
         pending.insert(key)
         Task { @MainActor in
             defer { pending.remove(key) }
             let (result, terminal) = await launchDirectly(command: command, folder: folder)
-            if result == .ran { return }
-            if result == .openedFailed { return copyOnly(command: command, state: state) }
+            let then = followUp.map { "Después escribí \($0)" }
+            if result == .ran {
+                if let followUp {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(followUp, forType: .string)
+                    state.showToast(["La sesión del run no estaba abierta: la retomé en una terminal nueva",
+                                     "Copié \(followUp): pegalo cuando termine de retomar"], holdsUntilActive: true)
+                }
+                return
+            }
+            if result == .openedFailed { return copyOnly(command: command, state: state, then: then) }
             let denied = result == .denied ? terminal : nil
-            await fallBack(command: command, folder: folder, denied: denied, state: state)
+            await fallBack(command: command, folder: folder, denied: denied, state: state, then: then)
         }
     }
 
@@ -75,20 +87,21 @@ enum RunLauncher {
     }
 
     /// The window is open but the line did not get there: copy it and say to paste it, in the window already open.
-    private static func copyOnly(command: String, state: AppState) {
+    private static func copyOnly(command: String, state: AppState, then: String? = nil) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(RunLaunch.shellLine(command: command), forType: .string)
-        state.showToast(["Copié el comando: pegalo en la terminal"], holdsUntilActive: true)
+        state.showToast(["Copié el comando: pegalo en la terminal"] + [then].compactMap { $0 }, holdsUntilActive: true)
     }
 
     /// The pasteboard and the toast come first: once the terminal opens it covers the window.
-    private static func fallBack(command: String, folder: String, denied: String?, state: AppState) async {
+    private static func fallBack(command: String, folder: String, denied: String?, state: AppState, then: String? = nil) async {
         let target = TerminalAction.TerminalTarget(cwd: folder, projectPath: folder)
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(RunLaunch.shellLine(command: command), forType: .string)
         var notes = target.notes
         if let denied { notes.append(TerminalAction.permissionText(denied)) }
         notes.append("Copié el comando: pegalo en la terminal")
+        if let then { notes.append(then) }
         state.showToast(notes, holdsUntilActive: true)
         if let failure = await target.open() {
             state.showToast(notes + [failure], holdsUntilActive: true)

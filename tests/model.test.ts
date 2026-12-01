@@ -240,5 +240,46 @@ test('a PR in review says the one thing that stands before its merge, and who ha
   expect(status({ review: base, conflicts: true, queue: { position: 1, state: 'QUEUED' } })).toBe('claude: tiene conflictos con la base')
   expect(status({ review: { ...base, decision: 'approved', approved_by: ['ana'], requested: [] } })).toBe('you: aprobado por @ana · listo para mergear')
   expect(status({ review: { ...base, decision: null, requested: [], behind: true } }, 'en')).toBe('you: ready to merge · behind its base')
-  expect(status({ review: { ...base, requested: [] } }, 'en')).toBe('reviewer: waiting on review')
+  // Nobody asked to review it: it waits on the person, who approves it themselves.
+  expect(status({ review: { ...base, requested: [] } }, 'en')).toBe('you: ready to approve')
+})
+
+test("a PR with the project's review check says whether it is safe to approve, and what the person can do", async () => {
+  const base: PrReview = { decision: 'review_required', approved_by: [], changes_by: [], requested: [], unanswered: 0, checks: 'passing', failing: 0, behind: false }
+  const gate = { reviewed: 'a730a57', head: 'a730a57', verdict: '2 Medium', at: '2026-12-01T15:51:41Z' }
+  const status = (review: PrReview) => {
+    const s = reviewStatus({ review }, 'es')
+    return s ? `${s.ball} ${s.tone} [${s.actions.join(',')}] ${s.label}: ${s.text}` : null
+  }
+  expect(status({ ...base, gate: { ...gate, state: 'fresh' } })).toBe('you success [approve] listo para aprobar: listo para aprobar · review al día (2 Medium)')
+  expect(status({ ...base, gate: { ...gate, state: 'stale', head: 'dc5e5ec' } })).toBe(
+    'you warning [approve,review] decidís vos: commits sin re-revisar: el review vio a730a57 y el PR está en dc5e5ec',
+  )
+  expect(status({ ...base, gate: { ...gate, state: 'running' } })).toBe('wait subtle [approve] re-review en curso: re-review en curso sobre a730a57')
+  expect(status({ ...base, gate: { ...gate, state: 'requested', reviewed: null } })).toBe('wait subtle [approve] re-review en curso: re-review pedido sobre a730a57, sin empezar')
+  expect(status({ ...base, gate: { ...gate, state: 'missing', reviewed: null, verdict: null } })).toBe('you warning [approve,review] decidís vos: sin review de este commit')
+  // People asked to review it come before the person's call; what blocks it comes before everything.
+  expect(status({ ...base, requested: ['ana'], gate: { ...gate, state: 'stale' } })).toBe('reviewer subtle [] esperando a @ana: esperando review de @ana')
+  expect(status({ ...base, unanswered: 1, gate: { ...gate, state: 'fresh' } })).toBe('claude warning [] 1 sin responder: 1 comentario sin responder')
+  expect(status({ ...base, decision: 'approved', approved_by: ['ana'], gate: { ...gate, state: 'fresh' } })).toBe(
+    'you success [approve] listo para mergear: aprobado por @ana · listo para mergear · review al día (2 Medium)',
+  )
+})
+
+test('the run records how it answered a round of the review, and the card offers the commands', async () => {
+  const list = events(
+    ['run.started', {}, 100],
+    ['stage.entered', { stage: 'pr' }, 120],
+    ['pr.opened', { url: 'https://github.com/acme/shop/pull/7', number: 7, draft: false }, 130],
+    ['review.waiting', {}, 140],
+    ['pr.review_state', { review: { decision: 'review_required', approved_by: [], changes_by: [], requested: [], unanswered: 0, checks: 'passing', failing: 0, behind: false, gate: { state: 'stale', reviewed: 'a730a57', head: 'dc5e5ec', verdict: null, at: null } } }, 150],
+    ['pr.findings_triaged', { reviewed: 'a730a57782176ce26f007e696c374fbc23c2baa3', fixed: 2, justified: 1, commit: 'dc5e5ec891d7706e56f918c8208a152ccdf13e86' }, 160],
+  )
+  const run = rebuild('r1', list)
+  expect(run.pr?.triage).toEqual({ reviewed: 'a730a57', fixed: 2, justified: 1, commit: 'dc5e5ec', at: 160 })
+  const reviewing = { ...run, status: deriveStatus(run, IDLE) }
+  expect(statusDetail(reviewing, 'in_review', 200)).toBe(
+    'PR #7 commits sin re-revisar: el review vio a730a57 y el PR está en dc5e5ec · hace 1m · /wololo approve · /wololo review',
+  )
+  expect(sinceLastSeen(run, list, 155)).toEqual(['PR: hallazgos del review de a730a57: 2 corregidos, 1 justificado (en dc5e5ec)'])
 })

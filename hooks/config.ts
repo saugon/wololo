@@ -58,7 +58,15 @@ export type Config = {
   }
   // approval: where the change is approved, at Aprobar PR in the session (local) or on the PR itself once CI is green (pr).
   // final: a skill that reviews the whole change before the implement stage ends ('' for none), and its arguments ({base} {branch}).
-  review: { reviewer: 'claude' | 'external' | 'both'; approval: 'local' | 'pr'; final: { skill: string; args: string } }
+  // gate: the project's own review of the PR, which the card follows to say when it is safe to approve. check: the check it leaves on
+  // the head commit ('' for none); rerun: the comment that asks for it again ('/review'); approve: the comment that approves the PR
+  // for its author ('/approve'; '' approves with gh pr review); merge: how /wololo approve merges it, into the merge queue or with a method.
+  review: {
+    reviewer: 'claude' | 'external' | 'both'
+    approval: 'local' | 'pr'
+    final: { skill: string; args: string }
+    gate: { check: string; rerun: string; approve: string; merge: 'queue' | 'squash' | 'merge' | 'rebase' }
+  }
   isolation: 'worktree' | 'branch'
   worktree_dir: string
   branch: string
@@ -127,7 +135,7 @@ export const DEFAULT_CONFIG: Config = {
     critic: 'claude',
     external_cmd: ['codex', 'exec', '--sandbox', 'read-only', '-'],
   },
-  review: { reviewer: 'claude', approval: 'local', final: { skill: '', args: '' } },
+  review: { reviewer: 'claude', approval: 'local', final: { skill: '', args: '' }, gate: { check: '', rerun: '', approve: '', merge: 'squash' } },
   isolation: 'worktree',
   worktree_dir: '.claude/worktrees/wololo-{run}',
   branch: 'feat/{ref}-{slug}',
@@ -202,6 +210,7 @@ const ENUMS: Record<string, readonly string[]> = {
   'debate.critic': ['claude', 'external'],
   'review.reviewer': ['claude', 'external', 'both'],
   'review.approval': ['local', 'pr'],
+  'review.gate.merge': ['queue', 'squash', 'merge', 'rebase'],
   isolation: ['worktree', 'branch'],
   'languages.chat': ['es', 'en'],
   'view.pane': ['auto', 'command', 'off'],

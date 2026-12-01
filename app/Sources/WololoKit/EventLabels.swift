@@ -138,6 +138,9 @@ public func eventLine(_ event: RunEvent, lang: Lang) -> String {
     case "pr.review_state":
         guard case .object(let fields)? = d["review"] else { return es ? "PR: review actualizado" : "PR: review updated" }
         return "PR: " + reviewBadge(Run.Review(json: fields), lang: es ? .es : .en).title
+    case "pr.findings_triaged":
+        return triageLine(reviewed: s("reviewed"), fixed: d["fixed"]?.int ?? 0, justified: d["justified"]?.int ?? 0,
+                          commit: d["commit"]?.string, lang: lang)
     case "pr.merge_state":
         var parts: [String] = []
         if d["conflicts"]?.bool == true { parts.append(es ? "tiene conflictos con la base" : "conflicts with its base") }

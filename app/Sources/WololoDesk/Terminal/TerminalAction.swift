@@ -64,6 +64,47 @@ enum TerminalAction {
         }
     }
 
+    /// A review card's button: types `command` (`/wololo approve`, `/wololo review`) and Return in the run's session,
+    /// brought to the front. Only in the pane of the session's own Claude Code process; when its terminal is found but
+    /// the command cannot be typed there (a pane matched by its folder alone, a terminal that cannot type), it is
+    /// focused and the command goes to the pasteboard. When no session is found, the run is resumed in a new terminal
+    /// (`claude '/wololo resume <id>'`) and the command goes to the pasteboard, to paste once it resumed.
+    static func send(_ command: String, to run: Run, now: TimeInterval, state: AppState, origin: Toast.Origin = .window) {
+        guard !pending.contains(run.id) else { return }
+        pending.insert(run.id)
+        let plan = TerminalPlan(run, now: now)
+        Task { @MainActor in
+            defer { pending.remove(run.id) }
+            var notes: [String] = []
+            if plan.triesFocus {
+                let stepped = origin == .widget ? stepOutWindows() : []
+                NSApp.activate()
+                let (result, typed) = await TerminalFocuser.focus(sessionID: run.owner.sessionID, cwd: run.owner.cwd,
+                                                                 projectPath: run.project.path, typing: command)
+                for window in stepped { window.orderBack(nil) }
+                switch result {
+                case .found:
+                    if typed { return }
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(command, forType: .string)
+                    state.showToast(["Copié \(command): pegalo en la sesión del run"], holdsUntilActive: true, origin: origin)
+                    return
+                case .notFound:
+                    break
+                case .denied(let terminal):
+                    if !explainDenied(terminal) { notes.append(permissionText(terminal)) }
+                }
+            }
+            guard let resume = plan.resumeCommand else {
+                state.showToast(notes + ["El run ya terminó: no hay sesión a la que mandarle \(command)"], origin: origin)
+                return
+            }
+            state.showToast(notes, origin: origin)
+            let target = TerminalTarget(cwd: run.owner.cwd, projectPath: run.project.path)
+            RunLauncher.launch(command: resume, folder: target.directory.path, state: state, followUp: command)
+        }
+    }
+
     /// Where a new terminal window opens and with which terminal: the session's directory, or the project's, or
     /// home, in the first terminal installed. No AppleScript: the terminal opens the folder it is given.
     @MainActor

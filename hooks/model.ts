@@ -100,6 +100,7 @@ export const EVENT_TYPES = [
   'pr.commented',
   'pr.merge_state',
   'pr.review_state',
+  'pr.findings_triaged',
   'signing.deferred',
   'signing.done',
   'github.published',
@@ -351,6 +352,9 @@ export type Run = {
     queue?: { position: number | null; state: string } | null
     // Where its review stands, from GitHub while it is open: missing until the mod first looked.
     review?: PrReview | null
+    // How the run answered the latest round of the project's review check (config.review.gate): the commit that round saw,
+    // how many findings it fixed and how many it argued, and the commit with the fixes.
+    triage?: PrTriage | null
   } | null
   screenshots: Array<{ file: string; caption: string }>
   // The UI mockup the mockup stage made: its files in run_dir/mockup, and its page on claude.ai when it was published there.
@@ -828,6 +832,17 @@ export function apply(run: Run, ev: RunEvent): Run {
     case 'pr.review_state':
       if (r.pr && isPrReview(d.review)) r.pr.review = d.review
       break
+    case 'pr.findings_triaged':
+      if (r.pr && typeof d.reviewed === 'string' && d.reviewed) {
+        r.pr.triage = {
+          reviewed: d.reviewed.slice(0, 7),
+          fixed: num(d.fixed),
+          justified: num(d.justified),
+          commit: typeof d.commit === 'string' && d.commit ? d.commit.slice(0, 7) : null,
+          at: ev.ts,
+        }
+      }
+      break
     case 'pr.commented':
       if (typeof d.latest === 'string' && d.latest) {
         r.pr_comments = {
@@ -1226,7 +1241,7 @@ export function statusDetail(run: Run, status: Status, nowSeconds: number, withA
       const pr = run.pr?.number ? `PR #${run.pr.number}` : 'PR'
       const since = run.pr_review ? ` · ${ago(run.pr_review.since)}` : ''
       const review = run.pr ? reviewStatus(run.pr, es ? 'es' : 'en') : null
-      if (review) return `${pr} ${review.text}${since}`
+      if (review) return `${pr} ${review.text}${since}${reviewCommands(review)}`
       return es
         ? `${pr} esperando review; termina al mergearse o con /wololo done${since}`
         : `${pr} waiting on review; ends when it merges or with /wololo done${since}`
@@ -1287,6 +1302,7 @@ const DIGEST_TYPES: ReadonlySet<EventType> = new Set<EventType>([
   'pr.commented',
   'pr.merge_state',
   'pr.review_state',
+  'pr.findings_triaged',
   'mockup.published',
   'ci.updated',
   'run.finished',
@@ -1324,6 +1340,8 @@ export function sinceLastSeen(run: Run, events: readonly RunEvent[], sinceSecond
           const review = isPrReview(d.review) ? reviewStatus({ review: d.review }, 'es') : null
           return review ? `PR: ${review.text}` : ''
         }
+        case 'pr.findings_triaged':
+          return `PR: ${triageText(d, 'es')}`
         case 'pr.commented':
           return `PR: ${String(d.count)} comentario(s) nuevo(s) de ${Array.isArray(d.authors) ? d.authors.join(', ') : '?'}`
         case 'base.changed':
@@ -1341,6 +1359,20 @@ export function sinceLastSeen(run: Run, events: readonly RunEvent[], sinceSecond
 
 export function nextSeq(run: Run): number {
   return run.last_seq + 1
+}
+
+// How the run answered a round of the review check: "hallazgos del review de a730a57: 2 corregidos, 1 justificado (en dc5e5ec)".
+export function triageText(d: Record<string, unknown>, lang: Lang): string {
+  const es = lang === 'es'
+  const n = (x: unknown) => (typeof x === 'number' ? x : 0)
+  const of = typeof d.reviewed === 'string' ? d.reviewed.slice(0, 7) : '?'
+  const fixed = n(d.fixed)
+  const justified = n(d.justified)
+  const parts = es
+    ? [`${fixed} ${fixed === 1 ? 'corregido' : 'corregidos'}`, `${justified} ${justified === 1 ? 'justificado' : 'justificados'}`]
+    : [`${fixed} fixed`, `${justified} argued`]
+  const commit = typeof d.commit === 'string' && d.commit ? ` (${es ? 'en' : 'in'} ${d.commit.slice(0, 7)})` : ''
+  return `${es ? `hallazgos del review de ${of}` : `findings of the review of ${of}`}: ${parts.join(', ')}${commit}`
 }
 
 // "en la merge queue (2.º)", or how it stands there when it is not just waiting its turn.
@@ -1380,6 +1412,33 @@ export type PrReview = {
   checks: 'pending' | 'passing' | 'failing' | null
   failing: number
   behind: boolean
+  // The project's own review, a check on the head commit (config.review.gate.check): missing where none is configured.
+  gate?: PrGate | null
+}
+
+// Where the project's review check stands on the PR's head commit:
+// - fresh: it reviewed this very commit; stale: the head moved on after the commit it reviewed;
+// - running: it is reviewing now; requested: the person asked for it (config.review.gate.rerun) and it has not started;
+// - failed: its last run did not finish; missing: the head commit has no such check.
+// `reviewed` and `head` are short shas, `verdict` the check's title ("2 Medium", "Not reviewed since a730a57 · last: 2 Medium"),
+// `at` when the state began (ISO).
+export type PrGate = {
+  state: 'fresh' | 'stale' | 'running' | 'requested' | 'failed' | 'missing'
+  reviewed: string | null
+  head: string | null
+  verdict: string | null
+  at: string | null
+}
+
+export type PrTriage = { reviewed: string; fixed: number; justified: number; commit: string | null; at: number }
+
+const GATE_STATES = ['fresh', 'stale', 'running', 'requested', 'failed', 'missing']
+
+export function isPrGate(value: unknown): value is PrGate {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+  const v = value as Record<string, unknown>
+  const text = (x: unknown) => x === null || typeof x === 'string'
+  return GATE_STATES.includes(v.state as string) && text(v.reviewed) && text(v.head) && text(v.verdict) && text(v.at)
 }
 
 export function isPrReview(value: unknown): value is PrReview {
@@ -1394,7 +1453,8 @@ export function isPrReview(value: unknown): value is PrReview {
     typeof v.unanswered === 'number' &&
     (v.checks === null || ['pending', 'passing', 'failing'].includes(v.checks as string)) &&
     typeof v.failing === 'number' &&
-    typeof v.behind === 'boolean'
+    typeof v.behind === 'boolean' &&
+    (v.gate === undefined || v.gate === null || isPrGate(v.gate))
   )
 }
 
@@ -1402,7 +1462,23 @@ export function isPrReview(value: unknown): value is PrReview {
 // comments to answer), a reviewer, GitHub (its merge queue), or nobody while CI runs.
 export type ReviewBall = 'you' | 'claude' | 'reviewer' | 'github' | 'wait'
 
-export type ReviewStatus = { key: string; text: string; ball: ReviewBall; tone: 'error' | 'warning' | 'claude' | 'success' | 'merged' | 'subtle' }
+// What the person can do about it from the run: approve it and merge (/wololo approve), or ask the project's review check to
+// look again (/wololo review). `label` is the few words a badge shows, `text` the sentence.
+export type ReviewAction = 'approve' | 'review'
+
+// The commands a review status offers, as the card's detail line ends with them: " · /wololo approve · /wololo review".
+export function reviewCommands(review: Pick<ReviewStatus, 'actions'>): string {
+  return review.actions.map(action => ` · /wololo ${action}`).join('')
+}
+
+export type ReviewStatus = {
+  key: string
+  label: string
+  text: string
+  ball: ReviewBall
+  tone: 'error' | 'warning' | 'claude' | 'success' | 'merged' | 'subtle'
+  actions: ReviewAction[]
+}
 
 function people(names: string[], lang: Lang): string {
   const shown = names.slice(0, 2).map(n => `@${n}`)
@@ -1411,33 +1487,70 @@ function people(names: string[], lang: Lang): string {
 }
 
 // The one thing that stands between a PR and its merge, first what blocks it: conflicts, the merge queue it is in, a
-// failing CI, changes asked, comments to answer, CI running, then ready to merge or waiting on its reviewers.
-// Null when the mod knows nothing of it yet.
+// failing CI, changes asked, comments to answer, CI running; then the project's review check running, people asked to review it,
+// and last what waits on the person: approving it with its review check behind the head commit (their call), or ready.
+// A PR nobody was asked to review waits on the person, who approves it. Null when the mod knows nothing of it yet.
 export function reviewStatus(pr: { conflicts?: boolean; queue?: { position: number | null; state: string } | null; review?: PrReview | null }, lang: Lang): ReviewStatus | null {
   const es = lang === 'es'
   const r = pr.review ?? null
-  if (pr.conflicts) return { key: 'conflicts', text: es ? 'tiene conflictos con la base' : 'conflicts with its base', ball: 'claude', tone: 'error' }
-  if (pr.queue) return { key: 'queue', text: queueText(pr.queue, lang), ball: 'github', tone: pr.queue.state === 'UNMERGEABLE' ? 'error' : 'merged' }
+  const say = (key: string, label: string, text: string, ball: ReviewBall, tone: ReviewStatus['tone'], actions: ReviewAction[] = []): ReviewStatus => ({
+    key,
+    label,
+    text,
+    ball,
+    tone,
+    actions,
+  })
+  if (pr.conflicts) {
+    const text = es ? 'tiene conflictos con la base' : 'conflicts with its base'
+    return say('conflicts', es ? 'conflictos' : 'conflicts', text, 'claude', 'error')
+  }
+  if (pr.queue) return say('queue', es ? 'en la merge queue' : 'in the merge queue', queueText(pr.queue, lang), 'github', pr.queue.state === 'UNMERGEABLE' ? 'error' : 'merged')
   if (!r) return null
   if (r.checks === 'failing') {
     const n = r.failing > 0 ? ` (${r.failing})` : ''
-    return { key: 'ci_failing', text: es ? `CI falla${n}` : `CI failing${n}`, ball: 'claude', tone: 'error' }
+    return say('ci_failing', es ? `CI falla${n}` : `CI failing${n}`, es ? `CI falla${n}` : `CI failing${n}`, 'claude', 'error')
   }
   if (r.decision === 'changes_requested') {
     const by = r.changes_by.length > 0 ? ` ${es ? 'por' : 'by'} ${people(r.changes_by, lang)}` : ''
-    return { key: 'changes', text: es ? `cambios pedidos${by}` : `changes requested${by}`, ball: 'claude', tone: 'warning' }
+    return say('changes', es ? 'cambios pedidos' : 'changes requested', es ? `cambios pedidos${by}` : `changes requested${by}`, 'claude', 'warning')
   }
   if (r.unanswered > 0) {
     const n = r.unanswered
-    return { key: 'unanswered', text: es ? `${n} ${n === 1 ? 'comentario' : 'comentarios'} sin responder` : `${n} unanswered ${n === 1 ? 'comment' : 'comments'}`, ball: 'claude', tone: 'warning' }
+    const text = es ? `${n} ${n === 1 ? 'comentario' : 'comentarios'} sin responder` : `${n} unanswered ${n === 1 ? 'comment' : 'comments'}`
+    return say('unanswered', es ? `${n} sin responder` : `${n} unanswered`, text, 'claude', 'warning')
   }
-  if (r.checks === 'pending') return { key: 'ci_pending', text: es ? 'CI corriendo' : 'CI running', ball: 'wait', tone: 'claude' }
+  if (r.checks === 'pending') return say('ci_pending', es ? 'CI corriendo' : 'CI running', es ? 'CI corriendo' : 'CI running', 'wait', 'claude')
   const behind = r.behind ? (es ? ' · atrasado con la base' : ' · behind its base') : ''
-  if (r.decision === 'approved' || (r.decision === null && r.requested.length === 0)) {
-    const by = r.approved_by.length > 0 ? ` ${es ? 'por' : 'by'} ${people(r.approved_by, lang)}` : ''
-    const what = r.decision === 'approved' ? (es ? `aprobado${by} · listo para mergear` : `approved${by} · ready to merge`) : es ? 'listo para mergear' : 'ready to merge'
-    return { key: 'ready', text: what + behind, ball: 'you', tone: 'success' }
+  const g = r.gate ?? null
+  if (g && (g.state === 'running' || g.state === 'requested')) {
+    const on = g.head ? ` ${es ? 'sobre' : 'of'} ${g.head}` : ''
+    const text =
+      g.state === 'running'
+        ? es ? `re-review en curso${on}` : `re-review running${on}`
+        : es ? `re-review pedido${on}, sin empezar` : `re-review asked for${on}, not started`
+    return say('rereview', es ? 're-review en curso' : 're-review running', text + behind, 'wait', 'subtle', ['approve'])
   }
-  const who = r.requested.length > 0 ? ` ${es ? 'de' : 'from'} ${people(r.requested, lang)}` : ''
-  return { key: 'review', text: (es ? `esperando review${who}` : `waiting on review${who}`) + behind, ball: 'reviewer', tone: 'subtle' }
+  if (r.requested.length > 0 && r.decision !== 'approved') {
+    const who = people(r.requested, lang)
+    return say('review', es ? `esperando a ${who}` : `waiting on ${who}`, (es ? `esperando review de ${who}` : `waiting on review from ${who}`) + behind, 'reviewer', 'subtle')
+  }
+  if (g && g.state !== 'fresh') {
+    const text =
+      g.state === 'stale'
+        ? es
+          ? `commits sin re-revisar: el review vio ${g.reviewed ?? '?'} y el PR está en ${g.head ?? '?'}`
+          : `commits not re-reviewed: the review saw ${g.reviewed ?? '?'} and the PR is at ${g.head ?? '?'}`
+        : g.state === 'failed'
+          ? es ? 'el review no terminó' : 'the review did not finish'
+          : es ? 'sin review de este commit' : 'no review of this commit'
+    return say('your_call', es ? 'decidís vos' : 'your call', text + behind, 'you', 'warning', ['approve', 'review'])
+  }
+  const reviewed = g ? (es ? ` · review al día${g.verdict ? ` (${g.verdict})` : ''}` : ` · review up to date${g.verdict ? ` (${g.verdict})` : ''}`) : ''
+  if (r.decision === 'approved') {
+    const by = r.approved_by.length > 0 ? ` ${es ? 'por' : 'by'} ${people(r.approved_by, lang)}` : ''
+    return say('ready', es ? 'listo para mergear' : 'ready to merge', (es ? `aprobado${by} · listo para mergear` : `approved${by} · ready to merge`) + reviewed + behind, 'you', 'success', ['approve'])
+  }
+  if (r.decision === null) return say('ready', es ? 'listo para mergear' : 'ready to merge', (es ? 'listo para mergear' : 'ready to merge') + reviewed + behind, 'you', 'success', ['approve'])
+  return say('ready', es ? 'listo para aprobar' : 'ready to approve', (es ? 'listo para aprobar' : 'ready to approve') + reviewed + behind, 'you', 'success', ['approve'])
 }
