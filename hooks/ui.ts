@@ -640,7 +640,7 @@ export function buildView(
   worktree?: WorktreeInfo,
   homeDir?: string,
 ): ViewState {
-  const review = status === 'in_review' && run.pr ? reviewStatus(run.pr, run.lang) : null
+  const review = prStanding(run, status)
   // In review, the badge is where the PR stands ("listo para aprobar", "decidís vos"), in its colour: "en revisión" says nothing
   // the card does not already.
   const tone = review ? review.tone : toneOf(status, run)
@@ -656,7 +656,7 @@ export function buildView(
     modeLine: modeLine(run.mode, lang),
     stage: stageLabel(run),
     activity: activity(run, status, now),
-    badge: review ? `${badge(lang, status).split(' ')[0]} ${review.label}` : badge(lang, status),
+    badge: review ? `${badge(lang, 'in_review').split(' ')[0]} ${review.label}` : badge(lang, status),
     detail: bandDetail(run, status, now, agents.length === 0),
     agents,
     tone,
@@ -736,8 +736,15 @@ export function statusTable(runs: ReadonlyArray<{ run: Run; status: Status }>, n
 
 // A run's badge and tone: in review, where its PR stands; otherwise its status.
 function reviewBadge(run: Run, status: Status): { badge: string; tone: Tone } {
-  const review = status === 'in_review' && run.pr ? reviewStatus(run.pr, run.lang) : null
-  return review ? { badge: `${badge(run.lang, status).split(' ')[0]} ${review.label}`, tone: review.tone } : { badge: badge(run.lang, status), tone: toneOf(status, run) }
+  const review = prStanding(run, status)
+  return review ? { badge: `${badge(run.lang, 'in_review').split(' ')[0]} ${review.label}`, tone: review.tone } : { badge: badge(run.lang, status), tone: toneOf(status, run) }
+}
+
+// Where the PR stands, for a run in review, and for one approving and merging it on the person's /wololo approve even while
+// the session works at it: the card says "aprobando y mergeando" rather than coming and going as "trabajando".
+function prStanding(run: Run, status: Status) {
+  if (!run.pr || (status !== 'in_review' && !run.pr.merging)) return null
+  return reviewStatus(run.pr, run.lang)
 }
 
 export type StatusCard = {

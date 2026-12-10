@@ -83,7 +83,7 @@ export type Config = {
   // whenever the change has UI (always), or never.
   mockup: { when: 'auto' | 'always' | 'never' }
   pr: { enabled: boolean; draft: boolean; wait_ci: boolean; base: string }
-  spec: { to_github: boolean; create_issue_from_text: boolean }
+  spec: { to_github: boolean; create_issue_from_text: boolean; template: string }
   languages: { chat: Lang; spec: string; issue: string; pr: string }
   models: Partial<Record<RoleName, { model?: string; effort?: string }>>
   project_agents: Partial<Record<RoleName, string>>
@@ -159,7 +159,7 @@ export const DEFAULT_CONFIG: Config = {
   screenshots: { enabled: true, max: 5 },
   mockup: { when: 'auto' },
   pr: { enabled: true, draft: true, wait_ci: true, base: 'main' },
-  spec: { to_github: true, create_issue_from_text: false },
+  spec: { to_github: true, create_issue_from_text: false, template: '' },
   languages: { chat: 'es', spec: 'es', issue: 'es', pr: 'en' },
   models: {},
   project_agents: {},

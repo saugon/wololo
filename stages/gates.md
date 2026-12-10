@@ -59,7 +59,9 @@ The run keeps what each gate approved: `spec.md` and the mockup for **Aprobar sp
 
 **At gate_a:**
 
-When `config.adapters.gate_a` exists, call `mcp__wololo__run_adapter {point: "gate_a"}` right after the approval, before anything below: it records the approval where the project's tool reads it.
+When `config.adapters.gate_a` exists, call `mcp__wololo__run_adapter {point: "gate_a"}` right after the approval, before anything below: it records the approval where the project's tool reads it (publishing the body the definition adapter prepared, with its approval). The mod runs it only after the person's own approval; never do what it does with your own commands. When it is refused or fails, say what it answered and stop: the person decides.
+
+When the definition adapter prepared a body for the project's tool, the gate's summary says so in one line, and **Ver completo** shows that body as well as `spec.md`: approving the gate approves it.
 
 When `config.spec.to_github` is false, nothing goes to GitHub: the spec stays in `run_dir/spec.md` only, and this step ends here.
 

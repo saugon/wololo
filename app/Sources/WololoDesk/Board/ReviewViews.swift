@@ -2,9 +2,10 @@ import SwiftUI
 import WololoKit
 
 /// What a card in review shows in its status pill: the PR's state ("Listo para aprobar", "Decidís vos", "CI corriendo")
-/// in that state's colour, in place of "En revisión"; nil for any other run, or one whose PR the mod has not read yet.
+/// in that state's colour, in place of "En revisión", and "Aprobando y mergeando" while the session works at the person's
+/// /wololo approve; nil for any other run, or one whose PR the mod has not read yet.
 func reviewPillBadge(_ run: Run, status: RunStatus) -> ReviewBadge? {
-    guard status == .inReview, let badge = prReviewBadge(run), badge.key != .rework else { return nil }
+    guard status == .inReview || run.pr?.merging != nil, let badge = prReviewBadge(run), badge.key != .rework else { return nil }
     return badge
 }
 

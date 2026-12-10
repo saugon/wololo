@@ -283,3 +283,26 @@ test('the run records how it answered a round of the review, and the card offers
   )
   expect(sinceLastSeen(run, list, 155)).toEqual(['PR: hallazgos del review de a730a57: 2 corregidos, 1 justificado (en dc5e5ec)'])
 })
+
+test('an approve and merge says so until the PR is in the merge queue, and a failure takes it back', () => {
+  const review = { decision: 'review_required', approved_by: [], changes_by: [], requested: [], unanswered: 0, checks: 'passing', failing: 0, behind: false }
+  const list = events(
+    ['run.started', {}, 100],
+    ['stage.entered', { stage: 'pr' }, 120],
+    ['pr.opened', { url: 'https://github.com/acme/shop/pull/7', number: 7, draft: false }, 130],
+    ['review.waiting', {}, 140],
+    ['pr.review_state', { review }, 150],
+    ['pr.merge_requested', {}, 160],
+  )
+  const merging = rebuild('r1', list)
+  expect(merging.pr?.merging).toEqual({ at: 160 })
+  expect(reviewStatus(merging.pr!, 'es')?.key).toBe('merging')
+  expect(reviewStatus(merging.pr!, 'es')?.text).toBe('aprobando, después entra a la merge queue')
+  const then = (more: RunEvent) => rebuild('r1', [...list, { ...more, seq: list.length + 1 }])
+  const queued = then(events(['pr.merge_state', { queue: { position: 2, state: 'AWAITING_CHECKS' } }, 170])[0]!)
+  expect(queued.pr?.merging).toBeNull()
+  expect(reviewStatus(queued.pr!, 'es')?.key).toBe('queue')
+  const failed = then(events(['pr.merge_failed', { reason: 'no aprobado' }, 170])[0]!)
+  expect(failed.pr?.merging).toBeNull()
+  expect(reviewStatus(failed.pr!, 'es')?.key).toBe('ready')
+})

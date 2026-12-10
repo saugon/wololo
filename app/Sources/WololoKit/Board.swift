@@ -22,6 +22,10 @@ public enum StatusGroup: String, CaseIterable, Sendable {
 
     public init(_ run: Run, now: TimeInterval) {
         self.init(effectiveStatus(run, now: now))
+        // Approving and merging on the person's word: the session works at it, and the run stays in review.
+        if self == .working, let pr = run.pr, pr.merging != nil, pr.state != "merged", pr.state != "closed" {
+            self = .review
+        }
     }
 
     public func label(_ lang: Lang) -> String {

@@ -160,6 +160,10 @@ function describe(ev: RunEvent, lang: Lang): Entry[] {
     }
     case 'pr.findings_triaged':
       return one('✓', `PR ${triageText(d, lang)}`)
+    case 'pr.merge_requested':
+      return one('·', es ? 'Aprobando y mergeando el PR' : 'Approving and merging the PR')
+    case 'pr.merge_failed':
+      return one('✗', `${es ? 'No se pudo aprobar y mergear el PR' : 'Could not approve and merge the PR'}${str(d.reason) ? `: ${str(d.reason)}` : ''}`)
     case 'pr.commented': {
       const by = Array.isArray(d.authors) ? d.authors.map(String).join(', ') : ''
       return one('·', es ? `Comentarios nuevos en el PR: ${str(d.count)}${by ? ` de ${by}` : ''}` : `New comments on the PR: ${str(d.count)}${by ? ` by ${by}` : ''}`)

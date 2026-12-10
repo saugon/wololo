@@ -25,6 +25,7 @@ Nothing is written into your repositories. All configuration and run data live i
 | `instance.read`, `instance.databases`, `instance.release` | when the project keeps its own registry of instances (one per worktree): the command that prints the work tree's instance number, which the run's slot then follows (so `{slot}` gives that instance's ports), that instance's databases (`{slot}`), shown in the summary with the connections open to each and the local Postgres' total against its `max_connections`, and the command that gives the instance back when the run finishes, once its servers are down |
 | `mockup.when` | the mockup stage: `auto` makes a UI mockup to adjust before the plan when the definition finds screens to decide, `always` whenever the change has UI, `never` skips it |
 | `spec.to_github` | `true` publishes a short version of the spec in the issue; `false` keeps it in the run's files only. An issue write you ask for yourself during the run still goes out |
+| `spec.template` | the issue form the project's own tool reads (a path in the repository). The definition stage writes the spec in that form to `{spec_body}` and hands it to the `definition` adapter before you approve the spec |
 | `pr.*` | open a PR, as a draft, wait for CI, and the base branch |
 | `review.approval` | where the change is approved: `local`, at Aprobar PR in the session, or `pr`, on the PR once CI is green (Aprobar PR passes by itself). `--review-pr` / `--review-local` override it for one run |
 | `languages.*` | chat, spec, issue and PR languages |

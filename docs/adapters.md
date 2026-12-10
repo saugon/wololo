@@ -4,7 +4,7 @@ A project can hand points of a run to its own tooling, such as a delivery runner
 
 | Field | Meaning |
 |---|---|
-| `cmd` | the command; `{issue}`, `{branch}`, `{base}`, `{worktree}`, `{run_dir}`, `{sha}` (the work tree's HEAD) and every captured value fill in |
+| `cmd` | the command; `{issue}`, `{branch}`, `{base}`, `{worktree}`, `{run_dir}`, `{spec_body}` (the spec in the form of `spec.template`), `{sha}` (the work tree's HEAD) and every captured value fill in |
 | `capture` | `{name: "data.confirm"}` takes a value from the command's JSON answer, `{name: "/CONFIRM=(\\w+)/"}` from its output |
 | `accept_codes` | refusals the step expects (by `code`), which do not block the run |
 | `accept_states` | states the tool may leave its own run in while it waits on a person (exit 2), which do not block the run |
@@ -41,3 +41,10 @@ A runner that speaks that protocol, as `make agent.*` with `JSON=1` does. Its ch
 For the runs its watcher drives without a session, `"mirror": { "list": "make agent.status JSON=1", "run": "make agent.status RUN={run} JSON=1" }` puts each one that has not ended in `/wololo status`, with what it waits on and, when that is you, the command that unblocks it.
 
 The run plans and implements in the session; the runner takes the branch after the first item, verifies each next item with its own gates and reviewer, publishes and follows CI. A step without `background` runs at most ten minutes. A `background` step lives on if the session closes; a run resumed later waits for it, and one that died without an exit code blocks the run.
+
+## The spec and its approval
+
+When the project's tool keeps its own spec in the issue, set `spec.template` to its issue form and give it two points:
+
+- `definition`, with `replaces: true`: it prepares the spec the tool's way (assigning the issue, its own debate of `{spec_body}`) and captures where its result is. The run asks you the decisions it leaves open and runs it again, so what you approve at Aprobar spec is the text the tool will publish.
+- `gate_a`: it publishes that text with its approval (a label, a comment). The mod runs it only after your own answer to Aprobar spec, and the run never approves for you.

@@ -827,6 +827,18 @@ export default {
               "type": "number"
             }
           }
+        },
+        "merging": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Since when the person's /wololo approve is approving and merging the PR: until it is in the merge queue or merged, or the approval or the merge failed.",
+          "properties": {
+            "at": {
+              "type": "number"
+            }
+          }
         }
       }
     },

@@ -238,6 +238,10 @@
         "to_github": {
           "type": "boolean",
           "description": "Publish a short version of the spec in the issue. False keeps it in the run's files only."
+        },
+        "template": {
+          "type": "string",
+          "description": "The project's issue form its own tool reads (a path in the repository). With it, the definition stage writes the spec in that form to run_dir/spec-body.md, the {spec_body} of the definition adapter."
         }
       }
     },

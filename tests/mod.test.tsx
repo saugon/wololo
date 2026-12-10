@@ -2518,3 +2518,60 @@ test('past context.compact_at the run has its turn end at a stage end, compacts,
   await endTurn('t2')
   expect(compactions).toBe(1)
 })
+
+test("the gate_a adapter records the person's approval: refused before they approve Aprobar spec, run after", async ($, on) => {
+  const host = fakeHost(on)
+  on('tool.call', (_, e) => (e.tool === 'AskUserQuestion' ? { result: { questions: [], answers: { '¿Aprobás la spec?': 'Aprobar' } } } : { result: {} }))
+  host.files.set(`${DATA}/projects/acme__shop/config.json`, JSON.stringify({ adapters: { gate_a: { steps: [{ cmd: 'make agent.post ISSUE={issue} APPROVE=1' }] } } }))
+  host.answers.push({ match: /agent\.post/, stdout: 'Updated #12.\n', exit: 0 })
+  await $.session.start({ cwd: REPO, surface: 'terminal', isInteractive: true })
+  parse((await $.tool.call({ tool: 'mcp__wololo__start', source: { kind: 'github_issue', ref: '12' }, title: 'X' } as never)).result)
+  for (const stage of ['context', 'definition', 'mockup', 'gate_a']) parse((await $.tool.call({ tool: 'mcp__wololo__event', type: 'stage.entered', data: { stage } } as never)).result)
+  expect(String((await $.tool.call({ tool: 'mcp__wololo__run_adapter', point: 'gate_a' } as never)).result)).toContain('only after they approved')
+  expect(host.shells).toEqual([])
+  await $.tool.call({ tool: 'AskUserQuestion', questions: [{ question: '¿Aprobás la spec?', header: 'Aprobar spec', options: [], multiSelect: false }] } as never)
+  parse((await $.tool.call({ tool: 'mcp__wololo__event', type: 'gate.resolved', data: { gate: 'gate_a', outcome: 'approved', by: 'user' } } as never)).result)
+  expect((await adapter($, 'gate_a')).blocked).toBe(false)
+  expect(host.shells).toEqual(['make agent.post ISSUE=12 APPROVE=1'])
+})
+
+test('commit_unsigned commits on the run branch without a signature, and only in the stages that commit', async ($, on) => {
+  const host = fakeHost(on)
+  on('tool.call', (_, e) => (e.tool === 'AskUserQuestion' ? { result: { questions: [], answers: { '¿Aprobás la spec?': 'Aprobar' } } } : { result: {} }))
+  await $.session.start({ cwd: REPO, surface: 'terminal', isInteractive: true })
+  parse((await $.tool.call({ tool: 'mcp__wololo__start', source: { kind: 'github_issue', ref: '12' }, title: 'X', flags: ['--in-place'] } as never)).result)
+  const commit = async () => String((await $.tool.call({ tool: 'mcp__wololo__commit_unsigned', message: 'feat: x' } as never)).result)
+  expect(await commit()).toContain('implement, evidence and pr')
+  const commands: string[] = []
+  host.before = (kind, line) => {
+    if (kind === 'git') commands.push(line)
+    return undefined
+  }
+  const run = parse((await $.tool.call({ tool: 'mcp__wololo__get', scope: 'run' } as never)).result) as { run: { project: { branch: string } } }
+  host.git.set('branch --show-current', run.run.project.branch)
+  host.git.set('rev-parse HEAD', 'abc1234')
+  host.git.set('-c commit.gpgsign=false commit -q -m feat: x', '')
+  const event = async (type: string, data: Record<string, unknown>) => String((await $.tool.call({ tool: 'mcp__wololo__event', type, data } as never)).result)
+  for (const stage of ['context', 'definition', 'mockup', 'gate_a']) await event('stage.entered', { stage })
+  await $.tool.call({ tool: 'AskUserQuestion', questions: [{ question: '¿Aprobás la spec?', header: 'Aprobar spec', options: [], multiSelect: false }] } as never)
+  await event('gate.resolved', { gate: 'gate_a', outcome: 'approved', by: 'user' })
+  await event('stage.entered', { stage: 'plan' })
+  await event('plan.ready', { items: ['x'] })
+  const entered = await event('stage.entered', { stage: 'implement' })
+  const stage = parse((await $.tool.call({ tool: 'mcp__wololo__get', scope: 'run' } as never)).result) as { run: { stage: { id: string } | null } }
+  expect([stage.run.stage?.id, entered]).toEqual(['implement', entered])
+  expect(parse(await commit())).toMatchObject({ committed: true, sha: 'abc1234', signed: false })
+  expect(commands).toContain('-c commit.gpgsign=false commit -q -m feat: x')
+})
+
+test('a point that blocked the run lifts the block when it runs again, and a new refusal blocks it again', async ($, on) => {
+  const host = await adapterRun($, on)
+  const blocked = async () =>
+    (parse((await $.tool.call({ tool: 'mcp__wololo__get', scope: 'run' } as never)).result) as { run: { blocked: { reason: string } | null } }).run.blocked ?? null
+  host.answers.push({ match: /agent\.plan/, stdout: JSON.stringify({ ok: false, code: 'not_approved', message: 'plan is stale' }), exit: 2 })
+  expect((await adapter($, 'plan')).blocked).toBe(true)
+  expect((await blocked())?.reason).toBe('plan: plan is stale')
+  host.answers.unshift({ match: /agent\.plan/, stdout: JSON.stringify({ ok: true, data: { confirm: 'c0ffee' } }), exit: 0 })
+  expect((await adapter($, 'plan')).blocked).toBe(false)
+  expect(await blocked()).toBe(null)
+})

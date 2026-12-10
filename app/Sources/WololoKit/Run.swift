@@ -398,6 +398,9 @@ extension Run {
         public var review: Review?
         /// How the run answered the latest round of the project's review check; nil until it answered one.
         public var triage: Triage?
+        /// Since when the person's /wololo approve is approving and merging it; nil once it is in the merge queue or
+        /// merged, or a write failed.
+        public var merging: Merging?
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: AnyKey.self)
@@ -409,7 +412,13 @@ extension Run {
             queue = c.optional("queue")
             review = c.optional("review")
             triage = c.optional("triage")
+            merging = c.optional("merging")
         }
+    }
+
+    /// An approve and merge under way, from the person's /wololo approve.
+    public struct Merging: Equatable, Sendable, Decodable {
+        public var at: TimeInterval
     }
 
     /// The findings of one round of the project's review check, answered: the commit that round saw, how many were

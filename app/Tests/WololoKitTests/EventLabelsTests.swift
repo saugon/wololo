@@ -34,6 +34,20 @@ final class EventLabelsTests: XCTestCase {
         XCTAssertNil(prReviewBadge(try makeRun("n", ["pr": pr])))
     }
 
+    func testApproveAndMergeHoldsTheCardInReviewUntilTheQueue() throws {
+        XCTAssertEqual(lines("pr.merge_requested"), ["Aprobando y mergeando el PR", "Approving and merging the PR"])
+        XCTAssertEqual(lines("pr.merge_failed", ["reason": .string("no aprobado")])[0], "No se pudo aprobar y mergear el PR: no aprobado")
+        let pr: [String: Any] = ["url": "https://github.com/acme/web/pull/7", "number": 7, "state": "ready", "conflicts": false,
+                                 "merging": ["at": 1]]
+        let working = try makeRun("w", status: "running", ["pr": pr, "pr_review": ["since": 1]])
+        XCTAssertEqual(prReviewBadge(working), ReviewBadge(.merging, text: "aprobando y mergeando", title: "Aprobando, después entra a la merge queue",
+                                                           ball: .claude, tone: .running))
+        XCTAssertEqual(StatusGroup(working, now: fixtureNow), .review)
+        let queued = try makeRun("q", status: "running", ["pr": pr.merging(["queue": ["position": 1, "state": "QUEUED"]]) { $1 }])
+        XCTAssertEqual(prReviewBadge(queued)?.key, .queue)
+        XCTAssertEqual(StatusGroup(try makeRun("n", status: "running", ["pr": ["url": "u", "state": "ready"]]), now: fixtureNow), .working)
+    }
+
     func testReviewSaysTheOneThingBeforeTheMergeAndWhoMoves() throws {
         let pr: [String: Any] = ["url": "https://github.com/acme/web/pull/7", "number": 7, "state": "ready", "conflicts": false]
         let base: [String: Any] = ["decision": "review_required", "approved_by": [], "changes_by": [], "requested": ["ana", "leo", "mia"],

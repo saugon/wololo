@@ -28,4 +28,11 @@ Goal: `run_dir/spec.md`, a definition a reviewer can approve and an implementer 
 
    Each answer is a `decision {text, by: "person"}`. Decided means final: no critic and no later revision may reopen it.
 4. **Debate the spec**: follow `stages/debate.md` with `stage: "definition"` and the document `spec.md`. When `config.adapters.definition` exists, call `mcp__wololo__run_adapter {point: "definition"}` after writing `spec.md`; if it `replaces` the debate, skip your own and take the tool's result into `spec.md`.
+
+   **When the project's own tool takes the spec in its issue form** (`config.spec.template`, the form's path in the repository), do everything it asks before Aprobar spec, so the person approves once, the text the tool will publish:
+   1. Write `run_dir/spec-body.md` (the adapter's `{spec_body}`): the spec in that form, every section the template marks required, in its language. Keep the original issue body at the end, in a `<details>`.
+   2. Call the definition adapter. It does the tool's own preparation (assigning the issue, its debate) and captures where its result is; a background step is waited for as the adapter says.
+   3. Read the tool's result (the body it would publish) and compare it with `spec.md`. Take what it changed into `spec.md`, each change the person would want to know about as an `assumption`.
+   4. **Open decisions** the tool leaves: ask the person (the question rules in SKILL.md), record each answer as a `decision {by: "person"}`, write the answers into `spec-body.md` where the form puts decisions, and call the definition adapter again, until the result has none left.
+   5. Never publish the body or approve it yourself: the gate_a adapter does both, after the person's approval.
 5. `event stage.completed {stage: "definition"}`, then go to `stages/mockup.md`.

@@ -135,6 +135,11 @@ public func eventLine(_ event: RunEvent, lang: Lang) -> String {
         return es ? "PR listo, en revisión" : "PR ready, in review"
     case "pr.merged":
         return es ? "PR mergeado" : "PR merged"
+    case "pr.merge_requested":
+        return es ? "Aprobando y mergeando el PR" : "Approving and merging the PR"
+    case "pr.merge_failed":
+        let reason = s("reason")
+        return (es ? "No se pudo aprobar y mergear el PR" : "Could not approve and merge the PR") + (reason.isEmpty ? "" : ": \(reason)")
     case "pr.review_state":
         guard case .object(let fields)? = d["review"] else { return es ? "PR: review actualizado" : "PR: review updated" }
         return "PR: " + reviewBadge(Run.Review(json: fields), lang: es ? .es : .en).title

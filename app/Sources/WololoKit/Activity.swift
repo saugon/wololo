@@ -149,7 +149,7 @@ public enum ReviewTone: Equatable, Sendable {
 
 /// Which of the review's states the badge is, as the mod's `ReviewStatus.key`.
 public enum ReviewKey: String, Equatable, Sendable {
-    case conflicts, queue, rework
+    case conflicts, queue, merging, rework
     case ciFailing = "ci_failing"
     case changes, unanswered
     case ciPending = "ci_pending"
@@ -221,6 +221,15 @@ public func prReviewBadge(_ run: Run) -> ReviewBadge? {
         return ReviewBadge(.queue, text: (es ? "en cola" : "queued") + at,
                            title: (es ? "En la merge queue" : "In the merge queue") + place + how,
                            ball: stuck ? .claude : .github, tone: stuck ? .problem : .queued)
+    }
+    // The person's /wololo approve under way: approving, then into the queue. The session works at it, and the card says
+    // so instead of going to "trabajando" and back.
+    if pr.merging != nil {
+        let approved = pr.review?.decision == "approved"
+        return ReviewBadge(.merging, text: es ? "aprobando y mergeando" : "approving and merging",
+                           title: approved ? (es ? "Aprobado · entrando a la merge queue" : "Approved · entering the merge queue")
+                                           : (es ? "Aprobando, después entra a la merge queue" : "Approving, then into the merge queue"),
+                           ball: .claude, tone: .running)
     }
     // Changes the review asked for, being made (back in implement, or before that in the PR stage): what GitHub says
     // (waiting on review) is not what goes on.

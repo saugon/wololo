@@ -101,6 +101,8 @@ export const EVENT_TYPES = [
   'pr.merge_state',
   'pr.review_state',
   'pr.findings_triaged',
+  'pr.merge_requested',
+  'pr.merge_failed',
   'signing.deferred',
   'signing.done',
   'github.published',
@@ -355,6 +357,9 @@ export type Run = {
     // How the run answered the latest round of the project's review check (config.review.gate): the commit that round saw,
     // how many findings it fixed and how many it argued, and the commit with the fixes.
     triage?: PrTriage | null
+    // Since when the person's /wololo approve is approving and merging it: until it is in the merge queue or merged,
+    // or the approval or the merge failed.
+    merging?: { at: number } | null
   } | null
   screenshots: Array<{ file: string; caption: string }>
   // The UI mockup the mockup stage made: its files in run_dir/mockup, and its page on claude.ai when it was published there.
@@ -807,7 +812,16 @@ export function apply(run: Run, ev: RunEvent): Run {
       r.pr_review = { since: ev.ts }
       break
     case 'pr.merged':
-      if (r.pr) r.pr.state = 'merged'
+      if (r.pr) {
+        r.pr.state = 'merged'
+        r.pr.merging = null
+      }
+      break
+    case 'pr.merge_requested':
+      if (r.pr) r.pr.merging = { at: ev.ts }
+      break
+    case 'pr.merge_failed':
+      if (r.pr) r.pr.merging = null
       break
     case 'pr.closed': {
       if (r.pr) r.pr.state = 'closed'
@@ -827,6 +841,7 @@ export function apply(run: Run, ev: RunEvent): Run {
         if (q === null) r.pr.queue = null
         else if (q && typeof q.state === 'string')
           r.pr.queue = { position: typeof q.position === 'number' ? q.position : null, state: q.state }
+        if (r.pr.queue) r.pr.merging = null
       }
       break
     case 'pr.review_state':
@@ -1303,6 +1318,7 @@ const DIGEST_TYPES: ReadonlySet<EventType> = new Set<EventType>([
   'pr.merge_state',
   'pr.review_state',
   'pr.findings_triaged',
+  'pr.merge_failed',
   'mockup.published',
   'ci.updated',
   'run.finished',
@@ -1342,6 +1358,8 @@ export function sinceLastSeen(run: Run, events: readonly RunEvent[], sinceSecond
         }
         case 'pr.findings_triaged':
           return `PR: ${triageText(d, 'es')}`
+        case 'pr.merge_failed':
+          return `PR: no se pudo aprobar y mergear${typeof d.reason === 'string' && d.reason ? `: ${d.reason}` : ''}`
         case 'pr.commented':
           return `PR: ${String(d.count)} comentario(s) nuevo(s) de ${Array.isArray(d.authors) ? d.authors.join(', ') : '?'}`
         case 'base.changed':
@@ -1490,7 +1508,10 @@ function people(names: string[], lang: Lang): string {
 // failing CI, changes asked, comments to answer, CI running; then the project's review check running, people asked to review it,
 // and last what waits on the person: approving it with its review check behind the head commit (their call), or ready.
 // A PR nobody was asked to review waits on the person, who approves it. Null when the mod knows nothing of it yet.
-export function reviewStatus(pr: { conflicts?: boolean; queue?: { position: number | null; state: string } | null; review?: PrReview | null }, lang: Lang): ReviewStatus | null {
+export function reviewStatus(
+  pr: { conflicts?: boolean; queue?: { position: number | null; state: string } | null; review?: PrReview | null; merging?: { at: number } | null },
+  lang: Lang,
+): ReviewStatus | null {
   const es = lang === 'es'
   const r = pr.review ?? null
   const say = (key: string, label: string, text: string, ball: ReviewBall, tone: ReviewStatus['tone'], actions: ReviewAction[] = []): ReviewStatus => ({
@@ -1506,6 +1527,13 @@ export function reviewStatus(pr: { conflicts?: boolean; queue?: { position: numb
     return say('conflicts', es ? 'conflictos' : 'conflicts', text, 'claude', 'error')
   }
   if (pr.queue) return say('queue', es ? 'en la merge queue' : 'in the merge queue', queueText(pr.queue, lang), 'github', pr.queue.state === 'UNMERGEABLE' ? 'error' : 'merged')
+  if (pr.merging) {
+    const text =
+      r?.decision === 'approved'
+        ? es ? 'aprobado · entrando a la merge queue' : 'approved · entering the merge queue'
+        : es ? 'aprobando, después entra a la merge queue' : 'approving, then into the merge queue'
+    return say('merging', es ? 'aprobando y mergeando' : 'approving and merging', text, 'claude', 'claude')
+  }
   if (!r) return null
   if (r.checks === 'failing') {
     const n = r.failing > 0 ? ` (${r.failing})` : ''

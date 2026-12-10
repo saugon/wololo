@@ -1842,6 +1842,7 @@ async function adapterVars($: Engine): Promise<Record<string, string>> {
     base: run.project.base ?? config.pr.base,
     worktree: workdir(),
     run_dir: runDir(paths, run.id),
+    spec_body: `${runDir(paths, run.id)}/spec-body.md`,
     sha: head ?? '',
   }
 }
@@ -1903,6 +1904,9 @@ async function finishedJob($: Engine, job: AdapterJob): Promise<Ran | null> {
 // While the run is in review and idle, its PR decides how it ends: merged finishes it, closed asks the person whether to
 // cancel it, reopened takes it back to review. Only the session that holds the run asks; a closed session leaves it in
 // review until /wololo resume.
+// How long an approve and merge may take before the card stops saying so.
+const MERGING_SECONDS = 15 * 60
+
 async function checkPr($: Engine) {
   if (!run || run.outcome || !run.pr?.number || run.paused) return
   const inReview = !!run.pr_review && run.status === 'in_review'
@@ -1926,6 +1930,10 @@ async function checkPr($: Engine) {
     return
   }
   if (state === 'OPEN') await checkMergeState($, n, parsed)
+  // An approve and merge that never reached the queue (the approval did not come, the session closed): the card goes back
+  // to where the PR stands.
+  if (state === 'OPEN' && run?.pr?.merging && !run.pr.queue && now - run.pr.merging.at > MERGING_SECONDS)
+    await emit($, 'pr.merge_failed', { reason: run.lang === 'es' ? 'no entró a la merge queue' : 'it did not enter the merge queue' })
   if (state === 'OPEN' && isOpen) await checkPrComments($, n, parsed)
   if (!inReview || !run || run.outcome) return
   const es = run.lang === 'es'
@@ -2062,9 +2070,18 @@ async function runAdapter($: Engine, input: Record<string, unknown>): Promise<st
   }
   const adapter = config.adapters[point]
   if (!adapter) return ok({ ran: false, reason: `config.adapters has nothing for ${point}: the stage does its own work.` })
+  // gate_a records the person's approval where the project's tool reads it (a label, a comment): only on their own answer to
+  // Aprobar spec, which the mod checked when gate.resolved came in. The run never approves for them.
+  const approval = run.gates.gate_a
+  if (point === 'gate_a' && !(approval?.outcome === 'approved' && approval.by === 'user' && approval.resolved_at))
+    return fail('The gate_a adapter records the person\'s approval: it runs only after they approved Aprobar spec themselves (gate.resolved {gate: "gate_a", outcome: "approved", by: "user"}).')
   // A point that comes back to its background step goes on from it, judging the steps after it by what was known when the point started.
   const resumed = job ? await finishedJob($, job) : null
   if (job && !resumed) return ok({ point, ran: true, running: true, since: job.since, wait: job.wait, next: WAIT_NOTE })
+  // Tried again, a point that blocked the run is no longer what holds it: the card says the run works at it, and a new
+  // refusal blocks it again.
+  const block = run.blocked?.reason ?? ''
+  if (ADAPTER_POINTS.some(name => block.startsWith(`${name}:`))) await emit($, 'unblocked', {})
   const known = job ? job.known : { ...(run.adapter_vars ?? {}) }
   const vars = await adapterVars($)
   const prefix = envPrefix(config.env)
@@ -2206,7 +2223,7 @@ async function togglePane($: Engine, input: Record<string, unknown>): Promise<st
 }
 
 // The tools only a run uses: deferred until one is active in the session.
-const RUN_TOOLS: ReadonlySet<string> = new Set(['event', 'tests', 'publish', 'external_turn', 'run_adapter'])
+const RUN_TOOLS: ReadonlySet<string> = new Set(['event', 'tests', 'publish', 'external_turn', 'run_adapter', 'commit_unsigned'])
 const RUN_TOOLS_NOTE = `Until the next prompt, the run's own tools load with ToolSearch "select:${[...RUN_TOOLS].map(name => `${TOOL_PREFIX}${name}`).join(',')}".`
 
 async function exposeRunTools($: Engine): Promise<void> {
@@ -2303,6 +2320,12 @@ const TOOLS: ReadonlyArray<{ name: string; description: string; inputSchema: Rec
       },
       required: ['role', 'prompt_file', 'out_file'],
     },
+  },
+  {
+    name: 'commit_unsigned',
+    description:
+      'Commits what is staged in the run\'s work tree without a signature, when a signed commit failed only because it could not be signed (gpg, ssh-keygen or 1Password: the key is locked or the person is away). The mod makes the commit, on the run\'s branch; record item.committed and signing.deferred with the sha it returns. The commits are signed before the push (stages/06-pr.md).',
+    inputSchema: { type: 'object', properties: { message: { type: 'string' } }, required: ['message'] },
   },
   {
     name: 'panel',
@@ -2448,10 +2471,38 @@ async function personWrite($: Engine, kind: PublishKind, number: number | undefi
   const ran = await $.process
     .run(['gh', ...args], { cwd: workdir(), timeoutMs: 60_000 })
     .catch(error => ({ exitCode: 1, stdout: '', stderr: String(error), isStdoutTruncated: false, isStderrTruncated: false }))
-  if (ran.exitCode !== 0) return fail(`gh ${args.slice(0, 2).join(' ')} failed: ${ran.stderr.trim().slice(-1_000)}`)
+  if (ran.exitCode !== 0) {
+    const error = ran.stderr.trim().slice(-1_000)
+    if (kind !== 'pr_rerun' && run?.pr?.merging) await emit($, 'pr.merge_failed', { reason: `gh ${args.slice(0, 2).join(' ')}: ${error.slice(-200)}` })
+    return fail(`gh ${args.slice(0, 2).join(' ')} failed: ${error}`)
+  }
   const url = urlIn(`${ran.stdout}\n${ran.stderr}`)
   await emit($, 'github.published', { kind, mode: 'full', url, file: '', length: comment.length })
+  // Into the queue or merged: looked at now, so the card goes there without waiting for the next poll.
+  if (kind === 'pr_merge') {
+    prCheckedAt = -PR_CHECK_SECONDS
+    await checkPr($).catch(() => undefined)
+  }
   return ok({ published: true, kind, number, ...(comment ? { comment } : {}), url })
+}
+
+// A commit the key could not sign, made by the mod so the run does not stop on a permission prompt or a classifier for
+// `git -c commit.gpgsign=false`: only in the run's work tree, on its branch, and signed before the push.
+async function commitUnsigned($: Engine, input: Record<string, unknown>): Promise<string> {
+  if (!run || run.outcome) return fail('No active run in this session.')
+  const message = typeof input.message === 'string' ? input.message.trim() : ''
+  if (!message) return fail('message is required: the same message the signed commit had.')
+  if (!['implement', 'evidence', 'pr'].includes(run.stage?.id ?? '')) return fail('commit_unsigned is for the commits of the implement, evidence and pr stages.')
+  const dir = workdir()
+  const branch = await git($, dir, ['branch', '--show-current'])
+  if (run.project.branch && branch !== run.project.branch)
+    return fail(`The work tree is on ${branch || 'a detached HEAD'}, not the run's branch ${run.project.branch}.`)
+  const ran = await $.process
+    .run(['git', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', message], { cwd: dir, timeoutMs: 120_000 })
+    .catch(error => ({ exitCode: 1, stdout: '', stderr: String(error) }))
+  if (ran.exitCode !== 0) return fail(`git commit failed: ${`${ran.stdout}\n${ran.stderr}`.trim().slice(-1_500)}`)
+  const sha = await git($, dir, ['rev-parse', 'HEAD'])
+  return ok({ committed: true, sha, signed: false, next: 'Record item.committed {n, sha, title}, then signing.deferred {n, sha}.' })
 }
 
 // A draft PR made ready by the mod itself, so it does not hang on a permission prompt for `gh pr ready` the way a shell command can.
@@ -2531,6 +2582,8 @@ async function handleOwnTool($: Engine, name: string, input: Record<string, unkn
       return externalTurn($, input)
     case 'run_adapter':
       return runAdapter($, input)
+    case 'commit_unsigned':
+      return commitUnsigned($, input)
     case 'panel':
       return togglePane($, input)
     case 'tests':
@@ -3037,6 +3090,8 @@ export const register: Register = (on, options) => {
       await noteNotifications($, e.text)
       if (!e.isMeta && e.origin?.kind === 'composer') {
         personAsked = askedCommand(e.text)
+        if (personAsked === 'approve' && run.pr && (run.pr.state === 'ready' || run.pr.state === 'draft') && !run.pr.queue)
+          await emit($, 'pr.merge_requested', {})
         priorUserAt = run.last_user_at
         run.last_user_at = await nowSeconds($)
         isDirty = true

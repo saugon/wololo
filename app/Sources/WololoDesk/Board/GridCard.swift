@@ -31,7 +31,7 @@ struct GridCard: View {
         let status = effectiveStatus(run, now: now)
         let style = theme.style(status, of: run)
         let review = reviewPillBadge(run, status: status)
-        let checklist = status == .inReview && run.pr != nil
+        let checklist = (status == .inReview || run.pr?.merging != nil) && run.pr != nil
         HStack(spacing: 0) {
             summary(status, review: review, color: style.color, activityColor: style.activity)
                 .padding(.horizontal, 16)
