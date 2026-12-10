@@ -39,6 +39,9 @@ public struct PlanningProject: Equatable, Sendable, Codable, Identifiable {
     public var repo: String?
     /// The `owner__name` key runs use for this project, so runs started later land under it.
     public var key: String?
+    /// Left out of the sidebar's list, under "ocultos". A derived project is stored to remember it, and runs started
+    /// later under its key stay hidden with it.
+    public var hidden: Bool
 
     /// The key runs use for a project pushed to `repo` (`owner/name` → `owner__name`).
     public static func key(forRepo repo: String) -> String {
@@ -50,12 +53,14 @@ public struct PlanningProject: Equatable, Sendable, Codable, Identifiable {
         key ?? repo.map(Self.key(forRepo:))
     }
 
-    public init(id: String, name: String, path: String, repo: String? = nil, key: String? = nil) {
+    public init(id: String, name: String, path: String, repo: String? = nil, key: String? = nil,
+                hidden: Bool = false) {
         self.id = id
         self.name = name
         self.path = path
         self.repo = repo
         self.key = key
+        self.hidden = hidden
     }
 
     public init(from decoder: Decoder) throws {
@@ -68,6 +73,7 @@ public struct PlanningProject: Equatable, Sendable, Codable, Identifiable {
         path = c.value("path", or: "")
         repo = Self.nonEmpty(c.optional("repo"))
         key = Self.nonEmpty(c.optional("key"))
+        hidden = c.value("hidden", or: false)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -77,6 +83,7 @@ public struct PlanningProject: Equatable, Sendable, Codable, Identifiable {
         try c.encode(path, forKey: "path")
         try c.encodeIfPresent(repo, forKey: "repo")
         try c.encodeIfPresent(key, forKey: "key")
+        if hidden { try c.encode(true, forKey: "hidden") }
     }
 
     private static func nonEmpty(_ value: String?) -> String? {

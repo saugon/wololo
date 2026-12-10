@@ -3,27 +3,33 @@ import WololoKit
 
 /// The sidebar on Planificación: "Proyectos" with a "+" for a new project, and under each project its goals with their
 /// progress ("2/7" and a bar) and a "+ Objetivo". The chosen goal is drawn on the selection background. A project's
-/// context menu edits or deletes it, a goal's renames or deletes it; deleting asks first.
+/// context menu edits, hides or deletes it, a goal's renames or deletes it; deleting asks first. Hidden projects are
+/// left out of the list, behind an "N ocultos" at its foot that shows them, each with a "Mostrar".
 struct PlanningSidebar: View {
     @Bindable var state: AppState
 
     @Environment(\.theme) private var theme
     @State private var projectToDelete: PlanningProject?
     @State private var goalToDelete: Goal?
+    @State private var showsHidden = false
 
     var body: some View {
         let model = state.model
-        let projects = state.projects
+        let all = state.projects
+        let projects = all.filter { !$0.hidden }
+        let hidden = all.filter(\.hidden)
         let runs = RunIndex(runs: model.runs)
         VStack(alignment: .leading, spacing: 6) {
             header
             if projects.isEmpty {
-                Text("Todavía no hay proyectos. Tocá + para agregar uno, o arrancá un run y aparece solo.")
+                Text(hidden.isEmpty ? "Todavía no hay proyectos. Tocá + para agregar uno, o arrancá un run y aparece solo."
+                                    : "Todos los proyectos están ocultos.")
                     .font(theme.font(.body, size: 13))
                     .foregroundStyle(theme.faint)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 6)
+                if !hidden.isEmpty { hiddenSection(hidden) }
                 Spacer(minLength: 0)
             } else {
                 ScrollView(.vertical) {
@@ -31,6 +37,7 @@ struct PlanningSidebar: View {
                         ForEach(projects) { project in
                             projectSection(project, runs: runs, now: model.now)
                         }
+                        if !hidden.isEmpty { hiddenSection(hidden) }
                     }
                 }
                 .scrollIndicators(.never)
@@ -125,6 +132,7 @@ struct PlanningSidebar: View {
             .buttonStyle(.plain)
             .contextMenu {
                 Button("Editar proyecto…") { state.projectSheet = .edit(project) }
+                Button("Ocultar") { state.setHidden(true, projectID: project.id) }
                 if isStored(project, in: state.goalSession.storedProjects) {
                     Button("Borrar proyecto…", role: .destructive) { projectToDelete = project }
                 }
@@ -159,6 +167,81 @@ struct PlanningSidebar: View {
             .padding(.leading, 30)
             .help("Crear un objetivo en \(project.name)")
             .accessibilityLabel("Nuevo objetivo en \(project.name)")
+        }
+    }
+}
+
+/// The hidden projects: an "N ocultos" toggle, and when open one row per project with a "Mostrar".
+extension PlanningSidebar {
+    fileprivate func hiddenSection(_ hidden: [PlanningProject]) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Button {
+                showsHidden.toggle()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: showsHidden ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 9, weight: .bold))
+                        .frame(width: 12)
+                    Text(hidden.count == 1 ? "1 oculto" : "\(hidden.count) ocultos")
+                        .font(theme.font(.body, size: 12.5))
+                }
+                .foregroundStyle(theme.faint)
+                .frame(minHeight: 24)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.leading, 8)
+            .help(showsHidden ? "Esconder los proyectos ocultos" : "Ver los proyectos ocultos")
+            .accessibilityLabel(hidden.count == 1 ? "1 proyecto oculto" : "\(hidden.count) proyectos ocultos")
+            .accessibilityValue(showsHidden ? "abierto" : "cerrado")
+
+            if showsHidden {
+                ForEach(hidden) { project in
+                    HiddenProjectRow(project: project, repo: defaultRepo(for: project)) {
+                        state.setHidden(false, projectID: project.id)
+                    }
+                    .padding(.leading, 20)
+                }
+            }
+        }
+        .padding(.top, 4)
+    }
+}
+
+/// A hidden project: its name and repo, dimmed, and a "Mostrar" that brings it back to the list.
+private struct HiddenProjectRow: View {
+    let project: PlanningProject
+    let repo: String?
+    let show: () -> Void
+
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(project.name)
+                .font(theme.font(.body, size: 13))
+                .foregroundStyle(theme.muted)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            if let repo {
+                Text(repo)
+                    .font(theme.font(.mono, size: 11))
+                    .foregroundStyle(theme.faint)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            Spacer(minLength: 4)
+            Button("Mostrar", action: show)
+                .buttonStyle(.plain)
+                .font(theme.font(.body, size: 12))
+                .foregroundStyle(theme.accent)
+                .accessibilityLabel("Mostrar \(project.name)")
+        }
+        .frame(minHeight: 24)
+        .padding(.trailing, 8)
+        .help(project.path.isEmpty ? project.name : project.path)
+        .contextMenu {
+            Button("Mostrar", action: show)
         }
     }
 }

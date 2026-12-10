@@ -83,7 +83,7 @@ Take the text after `/wololo`:
 - Every decision you take without asking is an `assumption {text, stage}`.
 - Every answer the person gives is a `decision {text, by: "person"}`.
 - The mod refuses out-of-order events. When it does, fix the order instead of working around it.
-- When an event's answer carries `compact`, do what it says: finish that step, then end your turn without starting anything else. wololo compacts the conversation and tells you to go on, and everything you need is in the run's files.
+- When an event's answer carries `compact`, do what it says: finish that step, then end your turn without starting anything else (not the next item) and without telling the person about it. wololo compacts the conversation and tells you to go on, and everything you need is in the run's files.
 
 **Ask only through AskUserQuestion**, never as plain text at the end of a message. A question in plain text leaves the run looking stalled.
 - Before every AskUserQuestion, write a short block:

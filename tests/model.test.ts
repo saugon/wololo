@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { type Live, type Run, type RunEvent, apply, deriveStatus, effectiveStatus, emptyRun, header, rebuild, reviewStatus, type PrReview, sinceLastSeen, statusDetail, statusLine, awakeUntil } from '../hooks/model'
+import { type Live, type Run, type RunEvent, apply, deriveStatus, effectiveStatus, emptyRun, header, rebuild, reviewStatus, type PrReview, sinceLastSeen, statusDetail, statusLine, awakeUntil, orphanedTasks, ORPHAN_TASK_SECONDS } from '../hooks/model'
 
 const IDLE: Live = { isTurnRunning: false, question: null, permission: null }
 
@@ -143,6 +143,22 @@ test('a pause requested while work runs reads as pausing, and as paused once not
   expect(deriveStatus(run, { ...IDLE, isTurnRunning: true })).toBe('running')
 })
 
+test("a subagent's shell whose end never came stops counting once its agent has been done a while, or is no longer listed", async () => {
+  const list = events(
+    ['run.started', { title: 'Pagos', source: { kind: 'text', ref: 'x', url: null }, mode: 'full', slot: 1, session_id: 's1', cwd: '/repo' }, 100],
+    ['agent.started', { id: 'a1', role: 'explorer' }, 110],
+    ['task.started', { id: 't1', label: 'suite', kind: 'other', agent: 'a1' }, 120],
+    ['task.started', { id: 't2', label: 'main', kind: 'other' }, 130],
+    ['task.started', { id: 't3', label: 'lost', kind: 'other', agent: 'gone' }, 140],
+    ['agent.finished', { id: 'a1', status: 'completed' }, 200],
+  )
+  const run = rebuild('r1', list)
+  expect(orphanedTasks(run, 200 + ORPHAN_TASK_SECONDS).map(t => t.id)).toEqual(['t3'])
+  expect(orphanedTasks(run, 201 + ORPHAN_TASK_SECONDS).map(t => t.id)).toEqual(['t1', 't3'])
+  const resumed = apply(run, { v: 1, seq: 9, ts: 300, run: 'r1', type: 'agent.started', data: { id: 'a1', resumed: true } })
+  expect(orphanedTasks(resumed, 10_000 + ORPHAN_TASK_SECONDS).map(t => t.id)).toEqual(['t3'])
+})
+
 test('a background task cannot outlive the session that started it', async () => {
   let run = apply(rebuild('r1', started), { v: 1, seq: 3, ts: 120, run: 'r1', type: 'task.started', data: { id: 't1', label: 'make backend.run', kind: 'server' } })
   run = apply(run, { v: 1, seq: 4, ts: 9_000, run: 'r1', type: 'owner.changed', data: { session_id: 's1', cwd: '/repo' } })
@@ -151,7 +167,7 @@ test('a background task cannot outlive the session that started it', async () =>
   expect(deriveStatus(run, IDLE)).toBe('stalled')
 })
 
-test("a background shell a subagent started closes when that agent finishes, and stops keeping the run busy", async () => {
+test("a background shell a subagent waits on keeps the run busy after the agent's turn ends, and closes if the agent is stopped", async () => {
   const list = events(
     ['run.started', { title: 'Pagos', source: { kind: 'text', ref: 'x', url: null }, mode: 'full', slot: 1, session_id: 's1', cwd: '/repo' }, 100],
     ['stage.entered', { stage: 'context' }, 110],
@@ -161,12 +177,22 @@ test("a background shell a subagent started closes when that agent finishes, and
   )
   const working = rebuild('r1', list)
   expect(working.tasks.map(t => t.agent)).toEqual(['a1', null])
-  const done = apply(working, { v: 1, seq: 6, ts: 200, run: 'r1', type: 'agent.finished', data: { id: 'a1', status: 'completed' } })
-  expect(done.tasks.map(t => [t.id, t.finished_at, t.status])).toEqual([
+  // The agent ends its turn to wait for its suite: the suite is still the run's work, not a stop.
+  const waiting = apply(working, { v: 1, seq: 6, ts: 200, run: 'r1', type: 'agent.finished', data: { id: 'a1', status: 'completed' } })
+  expect(waiting.tasks.map(t => [t.id, t.finished_at, t.status])).toEqual([
+    ['t1', null, null],
+    ['t2', null, null],
+  ])
+  expect(deriveStatus(waiting, IDLE)).toBe('waiting_agents')
+  const resumed = apply(waiting, { v: 1, seq: 7, ts: 300, run: 'r1', type: 'task.finished', data: { id: 't1', status: 'completed' } })
+  expect(resumed.tasks[0]?.status).toBe('completed')
+  // A stopped agent takes its shells with it.
+  const stopped = apply(working, { v: 1, seq: 6, ts: 200, run: 'r1', type: 'agent.finished', data: { id: 'a1', status: 'killed' } })
+  expect(stopped.tasks.map(t => [t.id, t.finished_at, t.status])).toEqual([
     ['t1', 200, 'gone'],
     ['t2', null, null],
   ])
-  const idle = apply(done, { v: 1, seq: 7, ts: 210, run: 'r1', type: 'task.finished', data: { id: 't2', status: 'completed' } })
+  const idle = apply(stopped, { v: 1, seq: 7, ts: 210, run: 'r1', type: 'task.finished', data: { id: 't2', status: 'completed' } })
   expect(deriveStatus(idle, IDLE)).toBe('stalled')
 })
 

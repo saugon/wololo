@@ -1154,6 +1154,26 @@ function seedReview(host: Host, id: string) {
   host.files.set(`${DATA}/sessions/s1.json`, JSON.stringify({ session_id: 's1', run_id: id, heartbeat_at: owner.heartbeat_at }))
 }
 
+test('a question left pending after its dialog closed is cleared when the person writes', async ($, on) => {
+  const host = fakeHost(on, { clock: false })
+  mock.clock(on, { now: 1_800_000_000_000 })
+  on('tool.call', () => ({ result: {} }))
+  on('prompt.submit', (_, e) => ({ text: e.text }) as never)
+  const id = 'repo-4796-ask001'
+  seedReview(host, id)
+  const events = `${DATA}/runs/${id}/events.jsonl`
+  const asked = { v: 1, seq: 5, ts: 1_800_000_005, run: id, type: 'question.asked', data: { question: 'Firma: ¿Cómo seguimos?', count: 1 } }
+  host.files.set(events, `${host.files.get(events) ?? ''}${JSON.stringify(asked)}\n`)
+  await $.session.start({ cwd: REPO, surface: 'terminal', isInteractive: true })
+  const get = async () => parse((await $.tool.call({ tool: 'mcp__wololo__get', scope: 'run' } as never)).result).run as Run
+  expect((await get()).waiting?.on).toBe('user')
+  await $.prompt.submit({ text: 'ya hice el push', isMeta: false, origin: { kind: 'composer' } } as never)
+  expect((await get()).waiting).toBe(null)
+  const answered = eventLines(host, id).filter(line => line.type === 'question.answered')
+  expect(answered.map(line => line.data)).toEqual([{ pairs: [], response: null, answered: false, by: 'message' }])
+  expect((await get()).last_answer).toBe(null)
+})
+
 test('a run in review ends as done when its PR merges', async ($, on) => {
   const host = fakeHost(on, { clock: false })
   const clock = mock.clock(on, { now: 1_800_000_000_000 })
@@ -2574,4 +2594,80 @@ test('a point that blocked the run lifts the block when it runs again, and a new
   host.answers.unshift({ match: /agent\.plan/, stdout: JSON.stringify({ ok: true, data: { confirm: 'c0ffee' } }), exit: 0 })
   expect((await adapter($, 'plan')).blocked).toBe(false)
   expect(await blocked()).toBe(null)
+})
+
+// A full run past context.compact_at, told to compact at the plan's end. With an item already started before the ask, that item is
+// under way when the turn ends.
+async function compactionRun($: Parameters<Parameters<typeof test>[1]>[0], on: Parameters<Parameters<typeof test>[1]>[1], itemFirst = false) {
+  fakeHost(on, { clock: false })
+  const clock = mock.clock(on, { now: 1_800_000_000_000 })
+  on('tool.call', () => ({ result: {} }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { window: 1_000_000, tokens: 500_000 }, rateLimits: [], cost: { usd: 1 } } }))
+  const seen = { compactions: 0, prompts: [] as string[] }
+  on('session.compact', () => {
+    seen.compactions += 1
+    return { skip: 'counted' }
+  })
+  on('prompt.submit', (_, e) => {
+    seen.prompts.push(e.text)
+    return { text: e.text }
+  })
+  on('turn.complete', () => ({ text: '' }))
+  await $.session.start({ cwd: REPO, surface: 'terminal', isInteractive: true })
+  parse((await $.tool.call({ tool: 'mcp__wololo__start', source: { kind: 'github_issue', ref: '12' }, title: 'Partial payments', mode: 'full' } as never)).result)
+  const event = async (type: string, data: Record<string, unknown>) => parse((await $.tool.call({ tool: 'mcp__wololo__event', type, data } as never)).result)
+  const endTurn = async (turnId: string) => {
+    await $.turn.complete({ turnId, reason: 'end_turn', text: '', answer: '', isAborted: false } as never)
+    await clock.advance(3_000)
+  }
+  for (const stage of ['context', 'definition', 'mockup', 'gate_a', 'plan', 'implement']) await event('stage.entered', { stage })
+  if (itemFirst) {
+    await event('item.started', { n: 1, title: 'Model' })
+    await clock.advance(1_000)
+  }
+  expect(String((await event('stage.completed', { stage: 'plan' })).compact)).toContain('without telling the person')
+  return { seen, event, endTurn }
+}
+
+test('a compaction the orchestrator answered by starting the next item still goes, and the item is resumed after it', async ($, on) => {
+  const { seen, event, endTurn } = await compactionRun($, on)
+  await event('item.started', { n: 1, title: 'Model' })
+  await endTurn('t1')
+  expect(seen.compactions).toBe(1)
+  expect(seen.prompts.filter(text => text.includes('the conversation was compacted'))).toHaveLength(1)
+})
+
+test('a compaction asked mid-item is dropped when the turn ends, and the idle run is nudged instead of left waiting', async ($, on) => {
+  const { seen, endTurn } = await compactionRun($, on, true)
+  await endTurn('t1')
+  expect(seen.compactions).toBe(0)
+  expect(seen.prompts.filter(text => text.includes('is still open and nothing is pending'))).toHaveLength(1)
+})
+
+test('a PR in review that starts conflicting with its base tells the run to resolve it, once each time', async ($, on) => {
+  const host = fakeHost(on, { clock: false })
+  const clock = mock.clock(on, { now: 1_800_000_000_000 })
+  const submitted: string[] = []
+  on('tool.call', () => ({ result: {} }))
+  on('prompt.submit', (_, e) => {
+    submitted.push(e.text)
+    return { text: e.text }
+  })
+  const id = 'repo-4796-cfl001'
+  seedReview(host, id)
+  await $.session.start({ cwd: REPO, surface: 'terminal', isInteractive: true })
+  const view = host.answers[host.answers.push({ match: /^gh pr view 4813 --json state,comments,reviews,mergeable$/, stdout: '{"state":"OPEN","mergeable":"CONFLICTING"}', exit: 0 }) - 1]!
+  host.answers.push({ match: /^gh api graphql/, stdout: 'null\n', exit: 0 })
+  await clock.advance(330_000)
+  const told = () => submitted.filter(text => text.includes('conflicts with origin/'))
+  expect(told()).toHaveLength(1)
+  expect(told()[0]).toContain('Conflicts with the base')
+  await clock.advance(330_000)
+  expect(told()).toHaveLength(1)
+  // Resolved, then the base moves again: told again.
+  view.stdout = '{"state":"OPEN","mergeable":"MERGEABLE"}'
+  await clock.advance(330_000)
+  view.stdout = '{"state":"OPEN","mergeable":"CONFLICTING"}'
+  await clock.advance(330_000)
+  expect(told()).toHaveLength(2)
 })

@@ -56,6 +56,7 @@ import {
   awakeUntil,
   liveTasks,
   liveAgents,
+  orphanedTasks,
   busyTasks,
   type PrReview,
 } from './model'
@@ -189,6 +190,7 @@ let live: Live = { isTurnRunning: false, question: null, permission: null }
 // its turn for one.
 let lastCompactionAt = 0
 let compactAsked = false
+let compactAskedAt = 0
 let priorUserAt: number | null = null
 // What the person's latest message asked for among the GitHub writes only they start (/wololo approve, /wololo review): the run
 // may make those writes until their next message, and never otherwise.
@@ -1172,6 +1174,12 @@ async function reconcileAgents($: Engine, ts: number) {
   }
 }
 
+// A subagent's shell whose end never reached the run (orphanedTasks) is closed as gone, so the card stops saying agents are working.
+async function reconcileTasks($: Engine, ts: number) {
+  if (!run || run.outcome) return
+  for (const task of orphanedTasks(run, ts)) await emit($, 'task.finished', { id: task.id, label: task.label, status: 'gone' })
+}
+
 // Where a configured server answers: config.commands.app_url with its port when the project gives one, localhost otherwise.
 function serverUrl(port: number): string {
   const template = config.commands.app_url.includes('{port}') ? config.commands.app_url : ''
@@ -1310,6 +1318,7 @@ async function heartbeat($: Engine) {
   }
   if (!run) return
   await reconcileAgents($, ts)
+  await reconcileTasks($, ts)
   await flushMeasures($)
   await inspectWorktree($)
   if (!(await isOwner($))) return
@@ -1685,9 +1694,12 @@ async function recordEvent($: Engine, input: Record<string, unknown>): Promise<s
   // Kept short: the answer stays in the conversation and is read again on every request after it. The card already shows the header,
   // and get still returns it.
   const hint = type === 'plan.ready' ? planBudgetHint() : hintFor(type, data, root)
-  if (await wantsCompaction($, type).catch(() => false)) compactAsked = true
+  if (!compactAsked && (await wantsCompaction($, type).catch(() => false))) {
+    compactAsked = true
+    compactAskedAt = await nowSeconds($)
+  }
   const compact = compactAsked
-    ? `The conversation is past ${config.context.compact_at} tokens. Finish this step (its log.md entry), then end your turn without starting anything else: wololo compacts the conversation and tells you to go on.`
+    ? `The conversation is past ${config.context.compact_at} tokens. Finish this step (its log.md entry), then end your turn without starting anything else and without telling the person about it: wololo compacts the conversation and tells you to go on.`
     : null
   return ok({ ok: true, status: run.status, ...(hint ? { hint } : {}), ...(compact ? { compact } : {}), ...(cleanup ? { cleanup } : {}) })
 }
@@ -1929,7 +1941,10 @@ async function checkPr($: Engine) {
   } catch {
     return
   }
-  if (state === 'OPEN') await checkMergeState($, n, parsed)
+  if (state === 'OPEN') {
+    await checkMergeState($, n, parsed)
+    await tellConflicts($, n)
+  }
   // An approve and merge that never reached the queue (the approval did not come, the session closed): the card goes back
   // to where the PR stands.
   if (state === 'OPEN' && run?.pr?.merging && !run.pr.queue && now - run.pr.merging.at > MERGING_SECONDS)
@@ -1998,6 +2013,28 @@ async function checkMergeState($: Engine, n: number, view: unknown) {
     ...(was.conflicts === true ? { was_conflicting: true } : {}),
     ...(was.queue ? { was_queued: true } : {}),
   })
+}
+
+// Whether the run was already told about the conflicts it has now; they clear once GitHub says the PR merges cleanly again.
+let conflictsTold = false
+
+// A PR that conflicts with its base while the run waits (on its reviewers or its CI) is the run's to fix: the base moved after the
+// push. It is told once per time the conflicts appear, when the session can take it; a busy turn hears it at a later check.
+async function tellConflicts($: Engine, n: number) {
+  if (!run?.pr || run.outcome) return
+  if (run.pr.conflicts !== true) {
+    conflictsTold = false
+    return
+  }
+  if (conflictsTold || !['in_review', 'waiting_ci'].includes(run.status)) return
+  if (live.isTurnRunning || live.question || live.permission || !(await isOwner($))) return
+  conflictsTold = true
+  const base = run.project.base ?? config.pr.base
+  void $.prompt
+    .submit({
+      text: `wololo: PR #${n} of run ${run.id} now conflicts with origin/${base}: the base moved after the last push. Resolve it as "Conflicts with the base" in stages/06-pr.md says, without asking the person.`,
+    })
+    .catch(() => undefined)
 }
 
 // Who the gh login is, so the run's own replies on its PR are not taken for comments to answer. Asked once per session.
@@ -3061,6 +3098,9 @@ export const register: Register = (on, options) => {
       asks = new Map()
       lastTurnEndAt = await nowSeconds($)
       await refresh($)
+      // An ask the turn ended unable to honor (it went on to sending agents) is dropped: kept, it would hold back the nudge below and
+      // leave the run idle with nothing compacted. The next commit asks again.
+      if (compactAsked && !canCompact(run, true)) compactAsked = false
       scheduleCompaction($)
       if (run.pause_requested_at && !run.paused && run.status === 'paused') {
         const es = run.lang === 'es'
@@ -3100,6 +3140,9 @@ export const register: Register = (on, options) => {
         // chat): opened again behind the person's own prompt, the surface places it at any width.
         if (config.view.pane === 'auto' && !paneDismissed && !(await isPaneShown($)))
           void $.ui.open({ id: PANE, title: `wololo · ${run.id}`, backgroundColor: PANE_BACKGROUND }).catch(() => undefined)
+        // A question still pending with no dialog open was left behind: the dialog closed without returning (an interrupt, a
+        // restart) and the person went on by writing. Their message takes its place, so the card stops saying it waits for them.
+        if (run.waiting?.on === 'user' && !live.question) await emit($, 'question.answered', { pairs: [], response: null, answered: false, by: 'message' })
       }
       const notice = pauseNotice()
       const context = [contextLine(), ...(reorient ? [orientation()] : []), ...(notice ? [notice] : [])]
@@ -4085,14 +4128,19 @@ export const register: Register = (on, options) => {
 // subagent's id, findings not yet logged). Two ways in: the run asks for it after an item's commit or a stage's end (the event's answer
 // tells the orchestrator to end its turn, and once compacted it is told to go on), or a turn simply ends there (the PR in review, a
 // pause, a block). A moment after the turn, since a compaction is refused while one runs; at most once every ten minutes.
+// An item started after the run asked to compact, with no agent sent since, holds nothing yet but its start, which is in the run's
+// files: the orchestrator went one step past the ask, and the compaction still goes, the item resumed after it.
 function canCompact(r: Run, asked: boolean): boolean {
+  const current = r.stage?.id === 'implement' ? r.items.current : null
+  const isBarelyStarted =
+    asked && current !== null && current.since >= compactAskedAt && !r.agents.some(a => a.started_at >= compactAskedAt)
   return (
     !r.outcome &&
     !live.isTurnRunning &&
     (asked || r.status !== 'stalled') &&
     liveAgents(r).length === 0 &&
     busyTasks(r).length === 0 &&
-    !(r.stage?.id === 'implement' && r.items.current)
+    (current === null || isBarelyStarted)
   )
 }
 

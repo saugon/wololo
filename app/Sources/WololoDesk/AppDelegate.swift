@@ -247,6 +247,17 @@ extension AppState {
         return true
     }
 
+    /// Hides a project from the sidebar's list, or shows it again. Hiding the chosen project (or the project of the
+    /// chosen goal) clears the choice, so the canvas doesn't keep showing what the list no longer does.
+    func setHidden(_ hidden: Bool, projectID: String) {
+        guard let project = project(id: projectID) else { return }
+        guard goalSession.saveProjects(settingHidden(hidden, on: project, in: goalSession.storedProjects)) else { return }
+        if hidden, selectedProjectID == projectID {
+            selectedProjectID = nil
+            selectedGoalID = nil
+        }
+    }
+
     /// Removes a project, its goals and their saved viewports (spec 7). One whose runs are still around comes back
     /// as a derived project, without goals.
     func deleteProject(id: String) {

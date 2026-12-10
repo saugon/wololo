@@ -4,14 +4,20 @@ import Foundation
 /// runs shows up before anyone creates it. A stored project whose key matches a run's (ignoring case) absorbs it and
 /// keeps its own name, path and repo (a missing path is filled from the runs). Derived projects carry the key as their
 /// id, made unique when a stored project already uses it, and are only written to `projects.json` when their first
-/// goal is created.
+/// goal is created. A derived `local__` project (runs started before the folder had a GitHub remote) whose folder is
+/// that of another project is left out: they are the same project, listed once under the one with the repo.
 public func mergedProjects(stored: [PlanningProject], runs: [Run]) -> [PlanningProject] {
     var merged = stored
-    for var derived in derivedProjects(runs) {
+    let derived = derivedProjects(runs)
+    let ordered = derived.filter { !isLocalKey($0.id) } + derived.filter { isLocalKey($0.id) }
+    for var derived in ordered {
         if let index = merged.firstIndex(where: { $0.effectiveKey?.lowercased() == derived.id.lowercased() }) {
             if merged[index].path.isEmpty {
                 merged[index].path = derived.path
             }
+        } else if isLocalKey(derived.id), !derived.path.isEmpty,
+                  merged.contains(where: { samePath($0.path, derived.path) }) {
+            continue
         } else {
             derived.id = uniqueID(derived.id, among: merged)
             merged.append(derived)
@@ -21,6 +27,17 @@ public func mergedProjects(stored: [PlanningProject], runs: [Run]) -> [PlanningP
         let order = a.name.localizedCaseInsensitiveCompare(b.name)
         return order == .orderedSame ? a.id < b.id : order == .orderedAscending
     }
+}
+
+private func isLocalKey(_ key: String) -> Bool {
+    key.hasPrefix("local__")
+}
+
+/// Whether two project folders are the same one, ignoring a trailing slash and `.`/`..` components.
+private func samePath(_ a: String, _ b: String) -> Bool {
+    guard !a.isEmpty, !b.isEmpty else { return false }
+    func normalized(_ path: String) -> String { URL(fileURLWithPath: path).standardizedFileURL.path }
+    return normalized(a) == normalized(b)
 }
 
 /// A stored project keeps the id it was derived with after its repo is edited, so the runs of its old key need
@@ -120,6 +137,14 @@ public func projectEditing(_ project: PlanningProject, name: String, path: Strin
 public func projectRemoving(id: String, from projects: [PlanningProject],
                             goals: [Goal]) -> (projects: [PlanningProject], goalIDs: [String]) {
     (projects.filter { $0.id != id }, goals.filter { $0.projectID == id }.map(\.id))
+}
+
+/// The stored projects with `project` hidden or shown again. A derived project is stored by it, so the choice sticks.
+public func settingHidden(_ hidden: Bool, on project: PlanningProject,
+                          in stored: [PlanningProject]) -> [PlanningProject] {
+    var changed = project
+    changed.hidden = hidden
+    return upserting(changed, into: stored)
 }
 
 /// The `config` file git reads for `folder`: that of the nearest `.git` in it or a parent directory, or

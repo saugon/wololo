@@ -658,7 +658,10 @@ export function apply(run: Run, ev: RunEvent): Run {
         agent.finished_at = ev.ts
         const took = ev.ts - agent.started_at
         if (r.stage && took > 0) addTime(r, r.stage.id, was => ({ ...was, roles: { ...was.roles, [agent.role]: (was.roles[agent.role] ?? 0) + took } }))
-        for (const task of r.tasks.filter(t => t.agent === agent.id && t.finished_at === null)) {
+        // An agent that ends its turn waiting on a background shell of its own is not done: the shell's notification resumes it, and
+        // until then the shell is the run's work going on. Only an agent that was stopped or failed takes its shells with it.
+        const isStopped = agent.status !== 'completed'
+        for (const task of r.tasks.filter(t => isStopped && t.agent === agent.id && t.finished_at === null)) {
           task.finished_at = ev.ts
           task.status = 'gone'
         }
@@ -932,6 +935,21 @@ export function liveAgents(run: Run): AgentEntry[] {
 
 export function liveTasks(run: Run): TaskEntry[] {
   return run.tasks.filter(t => t.finished_at === null)
+}
+
+// How long a background shell of a subagent that ended its turn is still taken for the work it waits on. Its notification resumes the
+// agent, which closes it; one that never comes (the agent was done and the shell's end went nowhere) would keep the run working forever.
+export const ORPHAN_TASK_SECONDS = 20 * 60
+
+// The live shells of subagents that are no longer waiting on them: their agent ended its turn more than ORPHAN_TASK_SECONDS ago and was
+// not resumed, or it is no longer among the run's agents at all.
+export function orphanedTasks(run: Run, nowSeconds: number): TaskEntry[] {
+  return liveTasks(run).filter(task => {
+    if (!task.agent) return false
+    const agent = run.agents.find(a => a.id === task.agent)
+    if (!agent) return true
+    return agent.finished_at !== null && nowSeconds - agent.finished_at > ORPHAN_TASK_SECONDS
+  })
 }
 
 // The live tasks that are work going on: a server stays up on its own, and is no work; while the PR waits on its reviewers, only CI
