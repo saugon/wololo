@@ -25,6 +25,14 @@ enum DiscardAction {
         }
     }
 
+    /// No confirmation: a pause loses nothing, and /wololo resume takes it back.
+    @MainActor
+    static func pause(_ run: Run, runDir: URL, model: RunsModel) {
+        write(failure: "No se pudo pausar el run", runDir: runDir, model: model) {
+            try RunDiscard.pause(runDir: runDir)
+        }
+    }
+
     @MainActor
     static func confirmDone(_ run: Run, runDir: URL, model: RunsModel) {
         let alert = NSAlert()

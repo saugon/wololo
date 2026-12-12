@@ -5,6 +5,9 @@ public struct Run: Equatable, Sendable {
     public var title: String
     /// The title the person gave the run in the app (RunTitles), which `displayTitle` shows in place of `title`.
     public var customTitle: String? = nil
+    /// Set by `RunsModel`, not read from disk: the run lost its heartbeat but the Claude process of its session still
+    /// runs, so its mod went down rather than the session closing.
+    public var hasLiveProcess = false
     public var source: Source
     /// The goal node Wololo launched the run from (`--node`); nil for a run started by hand.
     public var node: NodeLink?

@@ -73,7 +73,7 @@
       "waiting": {"title": "Te espera", "subtitle": ""},
       "working": {"title": "Trabajando", "subtitle": ""},
       "review": {"title": "En revisión", "subtitle": ""},
-      "onHold": {"title": "En pausa / huérfano", "subtitle": ""},
+      "onHold": {"title": "En pausa", "subtitle": ""},
       "finished": {"title": "Terminado · 24 h", "subtitle": ""}
     },
     "waitingSection": "Te esperan",

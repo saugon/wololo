@@ -12,7 +12,7 @@ final class BoardTests: XCTestCase {
         let expected: [RunStatus: StatusGroup] = [
             .waitingUser: .waiting, .waitingPermission: .waiting, .blocked: .waiting, .stalled: .waiting,
             .running: .working, .waitingAgents: .working, .waitingTests: .working, .waitingCI: .working,
-            .pausing: .working, .inReview: .review, .paused: .onHold, .orphaned: .onHold, .done: .finished, .failed: .finished,
+            .pausing: .working, .inReview: .review, .paused: .onHold, .orphaned: .waiting, .done: .finished, .failed: .finished,
             .cancelled: .finished,
         ]
         for status in RunStatus.known {
@@ -31,7 +31,7 @@ final class BoardTests: XCTestCase {
         XCTAssertEqual(board.columns.map(\.id), ["waiting", "working", "review", "finished"])
         XCTAssertEqual(board.columns.map { $0.label(.es) }, ["Te espera", "Trabajando", "En revisión", "Terminado"])
         XCTAssertEqual(board.columns.map { $0.label(.en) }, ["Waiting for you", "Working", "In review", "Finished"])
-        XCTAssertEqual(StatusGroup.onHold.label(.es), "En pausa / huérfano")
+        XCTAssertEqual(StatusGroup.onHold.label(.es), "En pausa")
         XCTAssertEqual(board.onHold, [])
     }
 
@@ -61,8 +61,8 @@ final class BoardTests: XCTestCase {
             try makeRun("orphan", status: "running", ["owner": ["heartbeat_at": now - 120]]),
             try makeRun("shipped", status: "done"),
         ]
-        XCTAssertEqual(menuBarHeader(runs, now: now), "2 te esperan · 4 activos")
-        XCTAssertEqual(menuBarHeader(Array(runs[2...]), now: now), "0 te esperan · 2 activos")
+        XCTAssertEqual(menuBarHeader(runs, now: now), "3 te esperan · 4 activos", "a run without its session waits on the person")
+        XCTAssertEqual(menuBarHeader(Array(runs[2...]), now: now), "1 te espera · 2 activos")
         XCTAssertEqual(menuBarHeader([runs[0]], now: now), "1 te espera · 1 activo")
     }
 
@@ -82,7 +82,7 @@ final class BoardTests: XCTestCase {
         ]
         let counters = boardCounters(runs, now: now)
         XCTAssertEqual(counters.working, 4, "an orphaned run is not working")
-        XCTAssertEqual(counters.waiting, 4)
+        XCTAssertEqual(counters.waiting, 5, "the orphaned run waits on the person")
         XCTAssertEqual(counters.waiting, menuBarCount(runs, now: now))
         let none = boardCounters([], now: now)
         XCTAssertEqual(none.working, 0)
@@ -97,7 +97,9 @@ final class BoardTests: XCTestCase {
         XCTAssertEqual(activeLabel(9), "9 activos")
     }
 
-    func testOrphanedAndPausedRunsAreOnHold() throws {
+    /// Only a pause sends a card under the board: a run that lost its session keeps its place, with the runs waiting on
+    /// the person, so it is never hidden.
+    func testOnlyPausedRunsAreOnHoldAndAnOrphanWaitsOnThePerson() throws {
         let orphan = try makeRun("orphan", status: "running", updatedAt: now - 120,
                                  ["owner": ["heartbeat_at": now - 120]])
         let paused = try makeRun("paused", status: "paused", updatedAt: now - 3600,
@@ -106,15 +108,17 @@ final class BoardTests: XCTestCase {
 
         XCTAssertEqual(effectiveStatus(orphan, now: now), .orphaned)
         XCTAssertEqual(effectiveStatus(paused, now: now), .paused)
-        XCTAssertEqual(board.onHold.map(\.id), ["orphan", "paused"])
-        XCTAssertEqual(board.onHoldCount, 2)
-        XCTAssertFalse(board.columns.flatMap(\.runs).contains { ["orphan", "paused"].contains($0.id) })
-        // Under the board in both modes, never in a stage column.
+        XCTAssertEqual(board.onHold.map(\.id), ["paused"])
+        XCTAssertEqual(column(board, "waiting"), ["orphan"])
+        XCTAssertTrue(isWaitingOnPerson(orphan, now: now))
+        // Under the board in both modes for the paused one; the orphan stays in its stage column.
         let byStage = Board(runs: [orphan, paused], now: now, mode: .byStage)
-        XCTAssertEqual(byStage.onHold.map(\.id), ["orphan", "paused"])
-        XCTAssertTrue(byStage.columns.allSatisfy(\.runs.isEmpty))
-        XCTAssertEqual(activityLine(orphan, now: now), "sin señal hace 2m")
-        XCTAssertEqual(ago(orphan.updatedAt, now: now, lang: orphan.lang), "hace 2m")
+        XCTAssertEqual(byStage.onHold.map(\.id), ["paused"])
+        XCTAssertEqual(byStage.columns.flatMap(\.runs).map(\.id), ["orphan"])
+        let grid = Board(runs: [orphan, paused], now: now, mode: .grid)
+        XCTAssertEqual(grid.columns.first?.runs.map(\.id), ["orphan"])
+        XCTAssertEqual(widgetRows([orphan, paused], now: now).map(\.id), ["orphan"])
+        XCTAssertEqual(activityLine(orphan, now: now), "La sesión se cerró hace 2m")
     }
 
     func testGridShowsTheActiveRunsInTheWidgetsOrderAndTheRecentlyFinishedUnder() throws {
@@ -204,14 +208,12 @@ final class BoardTests: XCTestCase {
         XCTAssertEqual(widgetRuns(runs, now: now).map(\.id), order)
     }
 
-    func testRunsOnHoldShowTheLastToStopFirst() throws {
+    func testRunsOnHoldShowTheLastPausedFirst() throws {
         let runs = [
             try makeRun("paused-early", status: "paused", updatedAt: now - 10, ["paused": ["note": "", "since": now - 3000]]),
-            try makeRun("orphan", status: "running", updatedAt: now - 5,
-                        ["owner": ["session_id": "s", "cwd": "/tmp", "heartbeat_at": now - 1000]]),
             try makeRun("paused-late", status: "paused", updatedAt: now - 2000, ["paused": ["note": "", "since": now - 2000]]),
         ]
-        XCTAssertEqual(Board(runs: runs, now: now, mode: .byStatus).onHold.map(\.id), ["orphan", "paused-late", "paused-early"])
+        XCTAssertEqual(Board(runs: runs, now: now, mode: .byStatus).onHold.map(\.id), ["paused-late", "paused-early"])
     }
 
     /// The review column is a queue waiting on merges: the longest in review first, by when it went into review.

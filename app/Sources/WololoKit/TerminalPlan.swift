@@ -176,6 +176,14 @@ public func sessionPID(_ sessionID: String, in directory: URL) -> Int32? {
     return nil
 }
 
+/// Whether the Claude Code process running `sessionID` is still alive: its pid from `~/.claude/sessions`, then a
+/// signal 0. A run that stopped beating while this holds lost its mod, not its session.
+public func sessionProcessAlive(_ sessionID: String) -> Bool {
+    let sessions = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/sessions")
+    guard let pid = sessionPID(sessionID, in: sessions) else { return false }
+    return kill(pid, 0) == 0 || errno == EPERM
+}
+
 /// Parses the tab-separated `id, job, path[, tty]` lines the listing scripts return, skipping lines without an id.
 public func parsePanes(_ raw: String) -> [TerminalPane] {
     raw.split(whereSeparator: \.isNewline).compactMap { line in

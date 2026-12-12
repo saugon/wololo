@@ -13,6 +13,8 @@ struct DetailHeader: View {
     let goToTerminal: () -> Void
     /// Set when no session holds the run anymore: it can be cancelled from here.
     var discard: (() -> Void)? = nil
+    /// Set for a run that lost its session: it moves down to En pausa.
+    var pause: (() -> Void)? = nil
     /// Set for a run in review no session holds anymore: it can be finished as done from here.
     var markDone: (() -> Void)? = nil
 
@@ -62,6 +64,13 @@ struct DetailHeader: View {
             }
             .buttonStyle(DetailButtonStyle())
             .help(runDir.path)
+            if let pause {
+                Button(action: pause) {
+                    Label("Pausar", systemImage: "pause.circle")
+                }
+                .buttonStyle(DetailButtonStyle())
+                .help("Dejarlo para después: pasa a En pausa, y /wololo resume lo retoma")
+            }
             if let markDone {
                 Button(action: markDone) {
                     Label("Marcar terminado", systemImage: "checkmark.circle")

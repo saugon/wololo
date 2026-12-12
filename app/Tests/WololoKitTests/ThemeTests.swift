@@ -150,7 +150,8 @@ final class ThemeTests: XCTestCase {
         let actual = ThemeSpec.actual
         XCTAssertEqual(actual.hood(.waitingUser), actual.colors.columns.waiting.icon)
         XCTAssertEqual(actual.hood(.running), actual.colors.columns.working.icon)
-        XCTAssertEqual(actual.hood(.orphaned), actual.colors.columns.onHold.icon)
+        XCTAssertEqual(actual.hood(.orphaned), actual.colors.columns.waiting.icon)
+        XCTAssertEqual(actual.hood(.paused), actual.colors.columns.onHold.icon)
         XCTAssertEqual(actual.hood(.failed), actual.colors.columns.finished.icon)
 
         let fixture = try ThemeFixture()
@@ -189,7 +190,7 @@ final class ThemeTests: XCTestCase {
     func testColumnTextFallsBack() throws {
         let actual = ThemeSpec.actual
         XCTAssertEqual(actual.columnText("waiting"), ThemeSpec.ColumnText(title: "Te espera"))
-        XCTAssertEqual(actual.columnText("onHold"), ThemeSpec.ColumnText(title: "En pausa / huérfano"))
+        XCTAssertEqual(actual.columnText("onHold"), ThemeSpec.ColumnText(title: "En pausa"))
         XCTAssertEqual(actual.columnText("implement", fallback: "Implementación"), ThemeSpec.ColumnText(title: "Implementación"))
         XCTAssertEqual(actual.columnText("implement"), ThemeSpec.ColumnText(title: "implement"))
 

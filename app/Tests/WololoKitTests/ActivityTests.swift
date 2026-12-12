@@ -56,7 +56,7 @@ final class ActivityTests: XCTestCase {
         }
         XCTAssertEqual(activityLine(try makeRun("r", status: "blocked", cases[1].1), now: now), "Bloqueado: un test parece estar mal")
         let orphan = try makeRun("r", ["owner": ["heartbeat_at": now - 600]])
-        XCTAssertEqual(activityLine(orphan, now: now, prefixed: false), "sin señal hace 10m")
+        XCTAssertEqual(activityLine(orphan, now: now, prefixed: false), "La sesión se cerró hace 10m")
     }
 
     func testAPermissionRequestWithoutQuestionFallsThrough() throws {
@@ -98,23 +98,34 @@ final class ActivityTests: XCTestCase {
         XCTAssertEqual(activityLine(run, now: now), "Item 2: Write the CSV")
     }
 
-    func testOrphanedSaysHowLongWithoutSignal() throws {
+    func testOrphanedSaysTheSessionClosedAndWhereTheRunWas() throws {
         let fields: [String: Any] = ["owner": ["heartbeat_at": now - 840], "doing": ["text": "x", "since": 0]]
-        XCTAssertEqual(activityLine(try makeRun("r", fields), now: now), "sin señal hace 14m")
+        XCTAssertEqual(activityLine(try makeRun("r", fields), now: now), "La sesión se cerró hace 14m, en: x")
         var english = fields
         english["lang"] = "en"
-        XCTAssertEqual(activityLine(try makeRun("r", english), now: now), "no signal for 14m")
+        XCTAssertEqual(activityLine(try makeRun("r", english), now: now), "The session closed 14m ago, at: x")
+        // Its question first, then its block, what it was doing, its item, its stage.
+        let asked = try makeRun("r", ["owner": ["heartbeat_at": now - 840], "waiting": ["on": "user", "question": "¿Sigo?", "since": 0],
+                                      "doing": ["text": "x", "since": 0]])
+        XCTAssertEqual(activityLine(asked, now: now), "La sesión se cerró hace 14m, en: ¿Sigo?")
+        let item = try makeRun("r", ["owner": ["heartbeat_at": now - 840], "items": ["current": ["n": 3, "title": "Tabla"]]])
+        XCTAssertEqual(activityLine(item, now: now), "La sesión se cerró hace 14m, en: ítem 3: Tabla")
     }
 
     func testOrphanedSilenceUsesTheCompactUnitOfAgo() throws {
-        let fields: [String: Any] = ["owner": ["heartbeat_at": now - 3900], "doing": ["text": "x", "since": 0]]
-        XCTAssertEqual(activityLine(try makeRun("r", fields), now: now), "sin señal hace 1h")
+        let fields: [String: Any] = ["owner": ["heartbeat_at": now - 3900]]
+        XCTAssertEqual(activityLine(try makeRun("r", fields), now: now), "La sesión se cerró hace 1h")
         var english = fields
         english["lang"] = "en"
-        XCTAssertEqual(activityLine(try makeRun("r", english), now: now), "no signal for 1h")
-        var days = fields
-        days["owner"] = ["heartbeat_at": now - 259_200]
-        XCTAssertEqual(activityLine(try makeRun("r", days), now: now), "sin señal hace 3 d")
+        XCTAssertEqual(activityLine(try makeRun("r", english), now: now), "The session closed 1h ago")
+        XCTAssertEqual(activityLine(try makeRun("r", ["owner": ["heartbeat_at": now - 259_200]]), now: now), "La sesión se cerró hace 3 d")
+    }
+
+    /// The Claude process still runs: the mod went down, and restarting the session brings the run back.
+    func testOrphanedWithItsProcessAliveSaysTheModWentDown() throws {
+        var run = try makeRun("r", ["owner": ["heartbeat_at": now - 300], "doing": ["text": "x", "since": 0]])
+        run.hasLiveProcess = true
+        XCTAssertEqual(activityLine(run, now: now), "El mod dejó de responder hace 5m en su sesión: reiniciala para seguir")
     }
 
     func testAgo() {

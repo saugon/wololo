@@ -56,7 +56,7 @@ public enum RunStatus: Hashable, Sendable {
     }
 
     public var isWaitingOnPerson: Bool {
-        self == .waitingUser || self == .waitingPermission || self == .blocked || self == .stalled
+        self == .waitingUser || self == .waitingPermission || self == .blocked || self == .stalled || self == .orphaned
     }
 }
 
@@ -66,7 +66,9 @@ extension RunStatus: Decodable {
     }
 }
 
-/// A run in review waits on its reviewers, not on its session, so like a paused one it is never orphaned: closing the
+/// A run whose session stopped beating (closed, or its mod went down) is orphaned. It keeps its place on the board, with
+/// the runs waiting on the person: only a pause, an end or a discard moves a card down, so a lost session is never
+/// hidden. A run in review waits on its reviewers, not on its session, so like a paused one it is never orphaned: closing the
 /// session it was opened from does not leave it lost.
 public func effectiveStatus(_ run: Run, now: TimeInterval) -> RunStatus {
     if run.status.isTerminal || run.status == .paused || run.status == .inReview { return run.status }

@@ -18,6 +18,10 @@ enum SettingsKey {
 final class AppState {
     private(set) var model: RunsModel
     private(set) var isWidgetVisible: Bool
+    /// Told of each run that loses its session, carried over to a model rebuilt for another data directory.
+    @ObservationIgnored var onSessionLost: ((Run) -> Void)? {
+        didSet { model.onSessionLost = onSessionLost }
+    }
     /// The theme every window draws with.
     let themes: ThemeStore
 
@@ -153,6 +157,7 @@ final class AppState {
         guard next != model.dataDirectory else { return }
         model.stop()
         model = RunsModel(dataDirectory: next, titles: RunTitles(defaults: defaults, persists: persists))
+        model.onSessionLost = onSessionLost
         model.start()
         // Going to or from the sample data changes where the goals are read from, not only their copy.
         let goalsDirectory = GoalStore.directory(options: options, dataDirectory: next.url)
@@ -311,6 +316,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: StatusItemController?
     /// ⌘⇧L shows or hides the widget from any app.
     private var widgetHotKey: GlobalHotKey?
+    private var sessionLostNotifier: SessionLostNotifier?
     private var mainWindow: MainWindowController?
     private var widgetPanel: WidgetPanelController?
     private var settingsWindow: SettingsWindowController?
@@ -331,6 +337,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.mainMenu = MainMenu.make(openSettings: #selector(openSettings), target: self)
 
         state.apply(options)
+        if !isSnapshot {
+            sessionLostNotifier = SessionLostNotifier { [weak self] id in self?.openRun(id) }
+            state.onSessionLost = { [weak self] run in self?.sessionLostNotifier?.notify(run) }
+        }
         state.start()
         statusItem = StatusItemController(state: state, actions: .init(
             toggleWidget: { [weak self] in self?.toggleWidget() },

@@ -63,6 +63,9 @@ struct RunDetailView: View {
                 discard: RunDiscard.canDiscard(run, now: model.now)
                     ? { DiscardAction.confirm(run, runDir: runDir, model: model) }
                     : nil,
+                pause: RunDiscard.canPause(run, now: model.now)
+                    ? { DiscardAction.pause(run, runDir: runDir, model: model) }
+                    : nil,
                 markDone: RunDiscard.canMarkDone(run, now: model.now)
                     ? { DiscardAction.confirmDone(run, runDir: runDir, model: model) }
                     : nil

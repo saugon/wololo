@@ -219,7 +219,7 @@ struct BoardView: View {
 
     // MARK: On hold and archive
 
-    /// Under the board, side by side: "En pausa / huérfano · N" (only while there is one) and "Archivo · N". Each label
+    /// Under the board, side by side: "En pausa · N" (only while there is one) and "Archivo · N". Each label
     /// opens and closes its list, the runs on hold above the older ones.
     private var sections: some View {
         let onHoldTitle = theme.spec.texts.columns.onHold.title
@@ -229,8 +229,8 @@ struct BoardView: View {
                     sectionToggle(
                         "\(onHoldTitle) · \(board.onHoldCount)",
                         isOpen: $isOnHoldOpen,
-                        help: "En pausa o sin sesión: retomalos desde su terminal con /wololo resume",
-                        accessibility: "\(onHoldTitle), \(board.onHoldCount) en pausa o sin sesión"
+                        help: "Los que pausaste: retomalos con Ir a la terminal o /wololo resume",
+                        accessibility: "\(onHoldTitle), \(board.onHoldCount) en pausa"
                     )
                 }
                 sectionToggle(

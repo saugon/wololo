@@ -45,7 +45,7 @@ final class SampleDataTests: XCTestCase {
 
         let board = Board(runs: runs, now: now, mode: .byStatus)
         XCTAssertEqual(board.archiveCount, 1, "the run done 3 days ago")
-        XCTAssertGreaterThanOrEqual(board.onHoldCount, 2, "a paused run and an orphaned one")
+        XCTAssertGreaterThanOrEqual(board.onHoldCount, 1, "a paused run; an orphaned one waits on the person")
         let inReview = try XCTUnwrap(runs.first { $0.status == .inReview })
         XCTAssertNotNil(inReview.prReview)
         XCTAssertTrue(RunDiscard.canMarkDone(inReview, now: now), "its session closed, and it is still in review")
@@ -85,7 +85,7 @@ final class SampleDataTests: XCTestCase {
 
         let counters = boardCounters(runs, now: now)
         XCTAssertEqual(counters.working, 4)
-        XCTAssertEqual(counters.waiting, 3)
+        XCTAssertEqual(counters.waiting, 4, "an orphaned run waits on the person too")
 
         let busy = try XCTUnwrap(runs.first { $0.id == "web-4312-a4f9c2" })
         // Pinned 53 s after its last update, still well within its heartbeat.

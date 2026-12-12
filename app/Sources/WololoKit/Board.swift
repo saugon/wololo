@@ -2,7 +2,8 @@ import Foundation
 
 public let finishedWindowSeconds: TimeInterval = 24 * 3600
 
-/// The board's status groups. `onHold` is not a column: its runs wait under the board, next to the archive.
+/// The board's status groups. `onHold` is not a column: its runs wait under the board, next to the archive. Only what
+/// the person paused goes there; a run that lost its session waits on them with the others.
 public enum StatusGroup: String, CaseIterable, Sendable {
     case waiting
     case working
@@ -12,10 +13,10 @@ public enum StatusGroup: String, CaseIterable, Sendable {
 
     public init(_ status: RunStatus) {
         switch status {
-        case .waitingUser, .waitingPermission, .blocked, .stalled: self = .waiting
+        case .waitingUser, .waitingPermission, .blocked, .stalled, .orphaned: self = .waiting
         case .running, .waitingAgents, .waitingTests, .waitingCI, .pausing, .unknown: self = .working
         case .inReview: self = .review
-        case .paused, .orphaned: self = .onHold
+        case .paused: self = .onHold
         case .done, .failed, .cancelled: self = .finished
         }
     }
@@ -36,8 +37,8 @@ public enum StatusGroup: String, CaseIterable, Sendable {
         case (.working, .en): return "Working"
         case (.review, .es): return "En revisión"
         case (.review, .en): return "In review"
-        case (.onHold, .es): return "En pausa / huérfano"
-        case (.onHold, .en): return "Paused / orphaned"
+        case (.onHold, .es): return "En pausa"
+        case (.onHold, .en): return "Paused"
         case (.finished, .es): return "Terminado"
         case (.finished, .en): return "Finished"
         }
@@ -72,12 +73,12 @@ public struct BoardColumn: Equatable, Sendable {
 }
 
 public struct Board: Equatable, Sendable {
-    /// The status groups that get a column in the by-status board, in order. Paused and orphaned runs need someone to
-    /// pick them up, not watching, so they wait in `onHold` under the board instead.
+    /// The status groups that get a column in the by-status board, in order. Paused runs need someone to pick them up,
+    /// not watching, so they wait in `onHold` under the board instead.
     public static let statusColumns: [StatusGroup] = [.waiting, .working, .review, .finished]
 
     public let columns: [BoardColumn]
-    /// Paused and orphaned runs, the last to stop first. Kept in both modes.
+    /// Paused runs, the last paused first. Kept in both modes.
     public let onHold: [Run]
     /// Finished runs older than the finished window, and cancelled ones at once, newest first. Kept in both modes.
     public let archive: [Run]
@@ -261,7 +262,8 @@ func byFinish(_ runs: [Run]) -> [Run] {
     sorted(runs, newestFirst: true, by: finishedTime)
 }
 
-/// When the run started waiting on the person: its question or permission, else its block, else when it started.
+/// When the run started waiting on the person: its question or permission, else its block, else when it started (a
+/// run that lost its session too: a heartbeat would move a live run's card every few seconds).
 func waitTime(_ run: Run) -> TimeInterval {
     [run.waiting?.since, run.blocked?.since].compactMap { $0 }.first { $0 > 0 } ?? run.createdAt
 }
@@ -271,9 +273,8 @@ func reviewTime(_ run: Run) -> TimeInterval {
     run.prReview.map(\.since).flatMap { $0 > 0 ? $0 : nil } ?? run.createdAt
 }
 
-/// When the run stopped: its pause, or for an orphan its last heartbeat.
+/// When the run was paused.
 public func holdTime(_ run: Run, now: TimeInterval) -> TimeInterval {
-    if effectiveStatus(run, now: now) == .orphaned { return run.owner.heartbeatAt }
     if let since = run.paused?.since, since > 0 { return since }
     return run.updatedAt
 }

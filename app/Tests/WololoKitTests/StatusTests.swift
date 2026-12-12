@@ -55,8 +55,7 @@ final class StatusTests: XCTestCase {
 
     func testWaitingOnPerson() {
         let waiting = RunStatus.known.filter(\.isWaitingOnPerson)
-        XCTAssertEqual(waiting, [.waitingUser, .waitingPermission, .blocked, .stalled])
-        XCTAssertFalse(RunStatus.orphaned.isWaitingOnPerson)
+        XCTAssertEqual(waiting, [.waitingUser, .waitingPermission, .blocked, .stalled, .orphaned])
         XCTAssertFalse(RunStatus.unknown("x").isWaitingOnPerson)
     }
 

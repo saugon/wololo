@@ -57,6 +57,6 @@ final class ProgressTests: XCTestCase {
         XCTAssertEqual(RunProgress(try implementing("paused"), now: now).role, .onHold)
         XCTAssertEqual(RunProgress(try implementing("something_new"), now: now).role, .working)
         let orphan = try makeRun("o", ["owner": ["heartbeat_at": now - 600]])
-        XCTAssertEqual(RunProgress(orphan, now: now).role, .onHold)
+        XCTAssertEqual(RunProgress(orphan, now: now).role, .waiting)
     }
 }

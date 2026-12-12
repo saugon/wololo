@@ -42,6 +42,31 @@ final class DiscardTests: XCTestCase {
         XCTAssertThrowsError(try RunDiscard.discard(runDir: dir, now: now))
     }
 
+    /// "Pausar" moves a run that lost its session under the board, with the mod's own paused event.
+    func testPauseWritesThePausedEventForARunThatLostItsSession() throws {
+        let stale: [String: Any] = ["owner": ["cwd": "/tmp", "heartbeat_at": fixtureNow - 120]]
+        XCTAssertTrue(RunDiscard.canPause(try makeRun("r1", status: "running", stale), now: fixtureNow))
+        XCTAssertFalse(RunDiscard.canPause(try makeRun("r2", status: "paused", stale), now: fixtureNow))
+        XCTAssertFalse(RunDiscard.canPause(try makeRun("r3", status: "in_review", stale), now: fixtureNow))
+        XCTAssertFalse(RunDiscard.canPause(try makeRun("r4", status: "running"), now: fixtureNow))
+
+        let store = try StoreFixture()
+        let now = Date().timeIntervalSince1970
+        try store.write("r1", status: "running", heartbeat: now - 600, ["last_seq": 4, "doing": ["text": "x", "since": 1]])
+        let dir = store.runsURL.appendingPathComponent("r1")
+        try RunDiscard.pause(runDir: dir, now: now)
+
+        let line = try String(contentsOf: dir.appendingPathComponent("events.jsonl"), encoding: .utf8).split(separator: "\n").last
+        let event = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(try XCTUnwrap(line).utf8)) as? [String: Any])
+        XCTAssertEqual(event["type"] as? String, "paused")
+        XCTAssertEqual(event["seq"] as? Int, 5)
+        let run = try Run.decode(from: Data(contentsOf: store.runFile("r1")))
+        XCTAssertEqual(run.status, .paused)
+        XCTAssertEqual(run.paused?.note, "Pausado desde Wololo.")
+        XCTAssertNil(run.doing)
+        XCTAssertEqual(Board(runs: [run], now: now, mode: .grid).onHold.map(\.id), ["r1"])
+    }
+
     func testARunASessionHoldsIsNotWritten() throws {
         let store = try StoreFixture()
         try store.write("r1", status: "paused")

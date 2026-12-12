@@ -24,6 +24,16 @@ public final class RunsModel {
     @ObservationIgnored nonisolated(unsafe) private var watcher: StoreWatcher?
     @ObservationIgnored nonisolated(unsafe) private var timers: [Timer] = []
     @ObservationIgnored public private(set) var isStarted = false
+    /// Called once for each run that loses its session while the app watches (not for the ones already lost at launch).
+    @ObservationIgnored public var onSessionLost: ((Run) -> Void)?
+    @ObservationIgnored private let isProcessAlive: (String) -> Bool
+    /// The orphaned runs seen so far; nil until the first look, so a launch does not announce the runs lost before it.
+    @ObservationIgnored private var orphanIDs: Set<String>?
+    /// The orphaned runs whose Claude process still runs, looked up at most every `livenessInterval`.
+    @ObservationIgnored private var liveProcessIDs: Set<String> = []
+    @ObservationIgnored private var livenessCheckedAt: TimeInterval = -.infinity
+    @ObservationIgnored private var checkedIDs: Set<String> = []
+    private static let livenessInterval: TimeInterval = 5
 
     /// Pass nil intervals and `watch: false` to drive the model only through `reload()`, `refresh()` and `tick()`.
     public init(
@@ -32,8 +42,10 @@ public final class RunsModel {
         refreshInterval: TimeInterval? = 2,
         tickInterval: TimeInterval? = 1,
         watch: Bool = true,
-        titles: RunTitles? = nil
+        titles: RunTitles? = nil,
+        isProcessAlive: @escaping (String) -> Bool = sessionProcessAlive
     ) {
+        self.isProcessAlive = isProcessAlive
         self.titles = titles
         self.dataDirectory = dataDirectory
         self.clock = clock
@@ -86,6 +98,8 @@ public final class RunsModel {
 
     public func tick() {
         now = clock()
+        let next = watchSessions(runs)
+        if next != runs { runs = next }
     }
 
     private func publish() {
@@ -97,8 +111,31 @@ public final class RunsModel {
             run.customTitle = custom[run.id]
             return run
         }
-        if next != runs { runs = next }
+        let watched = watchSessions(next)
+        if watched != runs { runs = watched }
         updateWatcher()
+    }
+
+    /// Marks the orphaned runs whose Claude process still runs (`Run.hasLiveProcess`), and tells `onSessionLost` of each
+    /// run that became orphaned since the last look.
+    private func watchSessions(_ runs: [Run]) -> [Run] {
+        let orphans = runs.filter { effectiveStatus($0, now: now) == .orphaned }
+        let ids = Set(orphans.map(\.id))
+        if let known = orphanIDs { orphans.filter { !known.contains($0.id) }.forEach { onSessionLost?($0) } }
+        orphanIDs = ids
+        // A run just orphaned is looked up at once, so its card says what happened from the first moment.
+        if now - livenessCheckedAt >= Self.livenessInterval || !ids.isSubset(of: checkedIDs) {
+            livenessCheckedAt = now
+            checkedIDs = ids
+            liveProcessIDs = Set(orphans.filter { isProcessAlive($0.owner.sessionID) }.map(\.id))
+        }
+        return runs.map { run in
+            let isLive = ids.contains(run.id) && liveProcessIDs.contains(run.id)
+            guard run.hasLiveProcess != isLive else { return run }
+            var run = run
+            run.hasLiveProcess = isLive
+            return run
+        }
     }
 
     /// `runs/` may appear after launch, with the first run; FSEvents needs the directory to exist.

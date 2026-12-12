@@ -5,6 +5,9 @@ import Foundation
 /// a `run.finished {outcome: cancelled}` line at the end of `events.jsonl`, and the snapshot as that event leaves it.
 /// A run a live session holds is never touched: that session would write it back.
 ///
+/// "Pausar" moves a run that lost its session down to "En pausa", for when the person means to pick it up later: it
+/// writes the mod's own `paused {note}`, so `/wololo resume` takes it back as from any pause.
+///
 /// "Marcar terminado" is its sibling for a run in review whose session is gone: the PR merged, or the person is done
 /// with it, and no session is there to notice. It writes the same, with `outcome: done`.
 public enum RunDiscard {
@@ -23,6 +26,22 @@ public enum RunDiscard {
         run.status == .inReview && run.outcome == nil && isUnheld(run, now: now)
     }
 
+    /// Only a run that lost its session: one a session holds is paused from it, with /wololo pause.
+    public static func canPause(_ run: Run, now: TimeInterval) -> Bool {
+        effectiveStatus(run, now: now) == .orphaned && run.outcome == nil && isUnheld(run, now: now)
+    }
+
+    /// Pauses the run in `runDir`, read again from disk like `discard`.
+    public static func pause(runDir: URL, now: TimeInterval = Date().timeIntervalSince1970,
+                             note: String = "Pausado desde Wololo.") throws {
+        try write(runDir: runDir, type: "paused", payload: ["note": note], now: now, allowed: canPause) { object, ts in
+            object["paused"] = ["note": note, "since": ts]
+            object["pause_requested_at"] = NSNull()
+            object["doing"] = NSNull()
+            object["status"] = "paused"
+        }
+    }
+
     /// Cancels the run in `runDir`, read again from disk so a session that took it back in the meantime wins.
     public static func discard(runDir: URL, now: TimeInterval = Date().timeIntervalSince1970,
                                summary: String = "Descartado desde Wololo.") throws {
@@ -39,10 +58,32 @@ public enum RunDiscard {
         now - run.owner.heartbeatAt > orphanAfterSeconds
     }
 
-    /// Appends `run.finished {outcome, summary}` and writes the snapshot that event leaves, if `allowed` still holds
-    /// for the run as it is on disk now.
+    /// Appends `run.finished {outcome, summary}` and writes the snapshot that event leaves.
     private static func finish(runDir: URL, outcome: String, summary: String, now: TimeInterval,
                                allowed: (Run, TimeInterval) -> Bool) throws {
+        try write(runDir: runDir, type: "run.finished", payload: ["outcome": outcome, "summary": summary], now: now,
+                  allowed: allowed) { object, ts in
+            object["outcome"] = outcome
+            object["status"] = outcome
+            object["summary"] = summary
+            object["finished_at"] = ts
+            object["doing"] = NSNull()
+            object["waiting"] = NSNull()
+            if let stages = object["stages"] as? [[String: Any]] {
+                object["stages"] = stages.map { stage in
+                    var stage = stage
+                    if stage["finished_at"] == nil || stage["finished_at"] is NSNull { stage["finished_at"] = ts }
+                    return stage
+                }
+            }
+        }
+    }
+
+    /// Appends the event at the end of `events.jsonl` and writes the snapshot `apply` leaves, if `allowed` still holds
+    /// for the run as it is on disk now.
+    private static func write(runDir: URL, type: String, payload: [String: Any], now: TimeInterval,
+                              allowed: (Run, TimeInterval) -> Bool,
+                              apply: (inout [String: Any], TimeInterval) -> Void) throws {
         let snapshotURL = runDir.appendingPathComponent("run.json")
         let eventsURL = runDir.appendingPathComponent("events.jsonl")
         guard let data = try? Data(contentsOf: snapshotURL),
@@ -55,26 +96,13 @@ public enum RunDiscard {
         let ts = (now * 1000).rounded() / 1000
         let seq = max(lastSeq(eventsURL), object["last_seq"] as? Int ?? 0) + 1
         let event: [String: Any] = [
-            "v": 1, "seq": seq, "ts": ts, "run": id, "type": "run.finished",
-            "data": ["outcome": outcome, "summary": summary],
+            "v": 1, "seq": seq, "ts": ts, "run": id, "type": type, "data": payload,
         ]
         try append(JSONSerialization.data(withJSONObject: event, options: [.sortedKeys]), to: eventsURL)
 
-        object["outcome"] = outcome
-        object["status"] = outcome
-        object["summary"] = summary
-        object["finished_at"] = ts
-        object["doing"] = NSNull()
-        object["waiting"] = NSNull()
+        apply(&object, ts)
         object["last_seq"] = seq
         object["updated_at"] = ts
-        if let stages = object["stages"] as? [[String: Any]] {
-            object["stages"] = stages.map { stage in
-                var stage = stage
-                if stage["finished_at"] == nil || stage["finished_at"] is NSNull { stage["finished_at"] = ts }
-                return stage
-            }
-        }
         let snapshot = try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
         // Like the mod: a staging file renamed into place, so a reader never sees half a snapshot.
         let staging = runDir.appendingPathComponent("run.json.desk-\(UUID().uuidString.prefix(6)).tmp")

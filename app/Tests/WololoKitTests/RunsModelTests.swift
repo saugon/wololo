@@ -53,6 +53,34 @@ final class RunsModelTests: XCTestCase {
         XCTAssertNil(defaults.object(forKey: RunTitles.key))
     }
 
+    /// A run that stops beating while the app watches is announced once; one already lost at launch is not. Its card
+    /// says whether the Claude process of its session still runs (its mod went down) or not (the session closed).
+    func testALostSessionIsAnnouncedOnceAndToldApartFromAModThatWentDown() throws {
+        let fixture = try StoreFixture()
+        var now: TimeInterval = 1_800_000_000
+        try fixture.write("old", status: "running", heartbeat: now - 600, ["owner": ["session_id": "gone", "cwd": "/tmp", "heartbeat_at": now - 600]])
+        try fixture.write("live", status: "running", heartbeat: now, ["owner": ["session_id": "alive", "cwd": "/tmp", "heartbeat_at": now]])
+        let model = RunsModel(dataDirectory: DataDirectory(url: fixture.root), clock: { now }, refreshInterval: nil,
+                              tickInterval: nil, watch: false, isProcessAlive: { $0 == "alive" })
+        var lost: [String] = []
+        model.onSessionLost = { lost.append($0.id) }
+        model.reload()
+        XCTAssertEqual(lost, [], "lost before the app looked")
+        XCTAssertEqual(model.runs.first { $0.id == "old" }?.hasLiveProcess, false)
+
+        now += orphanAfterSeconds + 1
+        model.tick()
+        XCTAssertEqual(lost, ["live"])
+        let live = try XCTUnwrap(model.runs.first { $0.id == "live" })
+        XCTAssertTrue(live.hasLiveProcess)
+        XCTAssertTrue(activityLine(live, now: model.now).hasPrefix("El mod dejó de responder"))
+        XCTAssertEqual(column(model, "waiting"), ["live", "old"].sorted())
+
+        now += 10
+        model.tick()
+        XCTAssertEqual(lost, ["live"], "announced once")
+    }
+
     func testRewrittenSnapshotMovesTheCardOnRefresh() throws {
         let fixture = try StoreFixture()
         let model = RunsModel(dataDirectory: DataDirectory(url: fixture.root), refreshInterval: nil, tickInterval: nil, watch: false)

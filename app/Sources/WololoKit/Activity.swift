@@ -4,10 +4,7 @@ import Foundation
 /// that do not show the status next to it, such as the widget; the card shows it on its own line and drops it.
 public func activityLine(_ run: Run, now: TimeInterval, prefixed: Bool = true) -> String {
     let status = effectiveStatus(run, now: now)
-    if status == .orphaned {
-        let silence = elapsed(now - run.owner.heartbeatAt, lang: run.lang)
-        return run.lang == .es ? "sin señal hace \(silence)" : "no signal for \(silence)"
-    }
+    if status == .orphaned { return lostSessionLine(run, now: now) }
     // The mod's run.finished leaves blocked, paused and the current item behind, so they would be stale here.
     if status.isTerminal { return run.summary ?? "" }
     let es = run.lang == .es
@@ -35,6 +32,24 @@ public func activityLine(_ run: Run, now: TimeInterval, prefixed: Bool = true) -
         return "\(run.lang == .es ? "Ítem" : "Item") \(item.n): \(item.title)"
     }
     return ""
+}
+
+/// A run without its session: whether the session closed or only its mod went down (the Claude process still runs,
+/// see `Run.hasLiveProcess`), and where the run was when it stopped, so the person knows what picking it up means.
+func lostSessionLine(_ run: Run, now: TimeInterval) -> String {
+    let es = run.lang == .es
+    let silence = elapsed(now - run.owner.heartbeatAt, lang: run.lang)
+    if run.hasLiveProcess {
+        return es ? "El mod dejó de responder hace \(silence) en su sesión: reiniciala para seguir"
+            : "The mod stopped responding \(silence) ago in its session: restart it to go on"
+    }
+    let head = es ? "La sesión se cerró hace \(silence)" : "The session closed \(silence) ago"
+    let item = run.items.current.map { "\(es ? "ítem" : "item") \($0.n): \($0.title)" }
+    let stage = run.stage.flatMap { Stage.index(of: $0.id) }.map { Stage.all[$0].label(run.lang).lowercased() }
+    let place = [run.waiting?.question, run.blocked?.reason, run.doing?.text, item, stage]
+        .compactMap { $0 }.first { !$0.isEmpty }
+    guard let place else { return head }
+    return es ? "\(head), en: \(place)" : "\(head), at: \(place)"
 }
 
 /// "hace 45s", "hace 12m", "hace 5h", "hace 3 d": one unit, compact enough for a card's corner.
