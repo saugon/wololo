@@ -2467,24 +2467,115 @@ test("while a background step runs, its status command says on the card what the
   expect(host.shells.filter(line => line.includes('agent.status'))).toHaveLength(2)
 })
 
-test('with review.final set, the implement stage completes only after a passing final review of the committed code', async ($, on) => {
+test('the implement stage completes only after the change was verified as a whole and reviewed, on the committed code', async ($, on) => {
   const host = fakeHost(on)
   on('tool.call', () => ({ result: {} }))
-  host.files.set(`${DATA}/projects/acme__shop/config.json`, JSON.stringify({ review: { final: { skill: 'code-review', args: 'high {branch}' } } }))
   host.git.set('rev-parse HEAD^{tree}', '7ree')
   await $.session.start({ cwd: REPO, surface: 'terminal', isInteractive: true })
   const event = async (type: string, data: Record<string, unknown>) => String((await $.tool.call({ tool: 'mcp__wololo__event', type, data } as never)).result)
   parse((await $.tool.call({ tool: 'mcp__wololo__start', source: { kind: 'github_issue', ref: '12' }, title: 'Pagos', mode: 'full' } as never)).result)
   for (const stage of ['context', 'definition', 'mockup', 'gate_a', 'plan', 'implement']) expect(await event('stage.entered', { stage })).toContain('"ok": true')
 
+  const criteria = [{ scenario: 'pays part', tests: ['src/pay.test.ts'], failed_on_base: true }]
+  expect(await event('stage.completed', { stage: 'implement' })).toContain('verified as a whole')
+  expect(await event('change.verified', { criteria })).toContain('"ok": true')
   expect(await event('stage.completed', { stage: 'implement' })).toContain('after the final review')
   expect(await event('final_review', { verdict: 'fail', findings: 2 })).toContain('"ok": true')
   expect(await event('stage.completed', { stage: 'implement' })).toContain('found 2 to fix')
-  expect(await event('final_review', { verdict: 'pass', findings: 2 })).toContain('"ok": true')
+  // The fixes change the code: both checks again.
   host.git.set('rev-parse HEAD^{tree}', '8ree')
-  expect(await event('stage.completed', { stage: 'implement' })).toContain('changed after the final review')
   expect(await event('final_review', { verdict: 'pass', findings: 0 })).toContain('"ok": true')
+  expect(await event('stage.completed', { stage: 'implement' })).toContain('changed after change.verified')
+  expect(await event('change.verified', { criteria })).toContain('"ok": true')
   expect(await event('stage.completed', { stage: 'implement' })).toContain('"ok": true')
+})
+
+test("the item's gates run on what is not committed, the branch's on the whole branch, and touched says how big the change is", async ($, on) => {
+  const host = fakeHost(on)
+  on('tool.call', () => ({ result: {} }))
+  host.files.set(
+    `${DATA}/projects/acme__shop/config.json`,
+    JSON.stringify({
+      gates: { item: ['npx eslint {files}', 'npx tsc --noEmit'], branch: ['npx eslint {files}'] },
+      review: { final: { skill: 'code-review', args: '' }, small_lines: 50 },
+      risk_paths: ['src/billing/**'],
+    }),
+  )
+  await $.session.start({ cwd: REPO, surface: 'terminal', isInteractive: true })
+  parse((await $.tool.call({ tool: 'mcp__wololo__start', source: { kind: 'github_issue', ref: '12' }, title: 'Gates' } as never)).result)
+  host.git.set('rev-parse --verify --quiet origin/main', 'abc')
+  host.git.set('diff --name-only --diff-filter=d HEAD', 'src/pay.ts')
+  host.git.set('ls-files --others --exclude-standard', 'src/pay.test.ts')
+  const item = parse((await $.tool.call({ tool: 'mcp__wololo__tests', scope: 'item' } as never)).result)
+  expect(item.gates).toEqual(['npx eslint src/pay.test.ts src/pay.ts', 'npx tsc --noEmit'])
+  expect(item.change).toBeUndefined()
+
+  host.git.set('diff --name-only --diff-filter=d origin/main...HEAD', 'src/old.ts')
+  host.git.set('merge-base origin/main HEAD', 'b4se')
+  host.git.set('diff --numstat --no-renames b4se', '30\t5\tsrc/pay.ts\n200\t0\tsrc/pay.test.ts')
+  const touched = parse((await $.tool.call({ tool: 'mcp__wololo__tests', scope: 'touched' } as never)).result)
+  expect(touched.gates).toEqual(['npx eslint src/old.ts src/pay.test.ts src/pay.ts'])
+  expect(touched.change).toEqual({ lines: 35, risky: [], small: true, final_skill: false })
+  host.git.set('diff --numstat --no-renames b4se', '3\t0\tsrc/billing/total.ts')
+  expect(parse((await $.tool.call({ tool: 'mcp__wololo__tests', scope: 'touched' } as never)).result).change).toEqual({
+    lines: 3,
+    risky: ['src/billing/total.ts'],
+    small: false,
+    final_skill: true,
+  })
+
+  // Nothing changed yet: a gate that takes the files has none to take, and is left out.
+  host.git.set('diff --name-only --diff-filter=d HEAD', '')
+  host.git.set('ls-files --others --exclude-standard', '')
+  expect(parse((await $.tool.call({ tool: 'mcp__wololo__tests', scope: 'item' } as never)).result).gates).toEqual(['npx tsc --noEmit'])
+})
+
+test("against_base runs the branch's tests on the base's code and brings the branch back as committed", async ($, on) => {
+  const host = fakeHost(on)
+  on('tool.call', () => ({ result: {} }))
+  host.files.set(
+    `${DATA}/projects/acme__shop/config.json`,
+    JSON.stringify({ tests: { touched: [{ match: 'src/**/*.test.ts', cmd: 'npm test {files}' }] }, gates: { base_setup: ['make test.db.reset'] } }),
+  )
+  await $.session.start({ cwd: REPO, surface: 'terminal', isInteractive: true })
+  parse((await $.tool.call({ tool: 'mcp__wololo__start', source: { kind: 'github_issue', ref: '12' }, title: 'Base', mode: 'full', flags: ['--in-place'] } as never)).result)
+  const base = async (action: string) => String((await $.tool.call({ tool: 'mcp__wololo__against_base', action } as never)).result)
+  const commands: string[] = []
+  host.before = (kind, line) => {
+    if (kind === 'git' && /^(restore|clean)/.test(line)) commands.push(line)
+    return undefined
+  }
+  expect(await base('start')).toContain('implement stage')
+  const event = async (type: string, data: Record<string, unknown>) => String((await $.tool.call({ tool: 'mcp__wololo__event', type, data } as never)).result)
+  for (const stage of ['context', 'definition', 'mockup', 'gate_a', 'plan', 'implement']) await event('stage.entered', { stage })
+
+  host.git.set('status --porcelain', ' M src/pay.ts')
+  expect(await base('start')).toContain('Commit everything first')
+  host.git.set('status --porcelain', '')
+  host.git.set('rev-parse --verify --quiet origin/main', 'abc')
+  host.git.set('merge-base origin/main HEAD', 'b4se')
+  host.git.set('diff --name-only --no-renames b4se HEAD', 'src/pay.ts\nsrc/gone.ts\nsrc/pay.test.ts')
+  host.git.set('diff --name-only --no-renames --diff-filter=D b4se HEAD', 'src/gone.ts')
+  host.git.set('restore --source=b4se -- src/pay.ts src/gone.ts', '')
+  const started = parse(await base('start'))
+  expect(started).toMatchObject({ from: 'b4se', restored: 2, setup: ['make test.db.reset'], commands: [{ cmd: 'npm test src/pay.test.ts', files: ['src/pay.test.ts'] }] })
+  expect(commands).toEqual(['restore --source=b4se -- src/pay.ts src/gone.ts'])
+  expect(await base('start')).toContain('already in place')
+
+  host.git.set('restore --source=HEAD --staged --worktree -- .', '')
+  host.git.set('clean -f -q -- src/gone.ts', '')
+  host.git.set('status --porcelain', '?? src/gone.ts')
+  host.before = (kind, line) => {
+    if (kind === 'git' && /^(restore|clean)/.test(line)) {
+      commands.push(line)
+      if (line.startsWith('clean')) host.git.set('status --porcelain', '')
+    }
+    return undefined
+  }
+  expect(parse(await base('finish'))).toMatchObject({ back: true, setup: ['make test.db.reset'] })
+  expect(commands.slice(1)).toEqual(['restore --source=HEAD --staged --worktree -- .', 'clean -f -q -- src/gone.ts'])
+  expect(parse(await base('finish'))).toMatchObject({ back: true })
+  expect(commands).toHaveLength(3)
 })
 
 test('an item runs only its own uncommitted tests; touched runs every test the branch changed', async ($, on) => {
@@ -2598,7 +2689,7 @@ test('a point that blocked the run lifts the block when it runs again, and a new
 
 // A full run past context.compact_at, told to compact at the plan's end. With an item already started before the ask, that item is
 // under way when the turn ends.
-async function compactionRun($: Parameters<Parameters<typeof test>[1]>[0], on: Parameters<Parameters<typeof test>[1]>[1], itemFirst = false) {
+async function compactionRun($: Parameters<TestBody>[0], on: Parameters<TestBody>[1], itemFirst = false) {
   fakeHost(on, { clock: false })
   const clock = mock.clock(on, { now: 1_800_000_000_000 })
   on('tool.call', () => ({ result: {} }))

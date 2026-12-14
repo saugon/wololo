@@ -15,9 +15,12 @@ Nothing is written into your repositories. All configuration and run data live i
 | `paths.context` | docs and folders the context stage reads first |
 | `debate.depth`, `debate.critic`, `debate.external_cmd` | how hard specs and plans are challenged, and by whom |
 | `review.reviewer` | `claude`, `external` or `both` |
-| `review.final.skill`, `review.final.args` | a skill that reviews the whole change after the last item, such as `code-review` with `high {branch}`: the run fixes what it finds and reviews again, and the implement stage ends only once it passes on the code as committed. `{base}` and `{branch}` fill in. Empty: no final review |
+| `review.final.skill`, `review.final.args` | a skill that also reviews the whole change after the last item, such as `code-review` with `high {branch}`, unless the change is small: the run fixes what it finds and reviews again. `{base}` and `{branch}` fill in. Empty: only `review.reviewer` reviews it |
+| `review.small_lines` | a change under this many changed lines outside tests (200), touching no `risk_paths`, is small: the final skill does not run on it |
 | `isolation`, `worktree_dir`, `branch` | a worktree per run, or a branch in place. `branch` takes `{ref}` (the issue number or plan name; nothing for free text) and `{slug}`: the title's at the start, and at the plan stage a few words the run picks from the spec, while the branch is not on origin yet |
-| `tests.touched` | how to run some test files: `{match: <glob>, cmd: "... {files}"}`. During development, wololo runs the tests each item created or changed, and once before the suite every test the run touched. `match` takes `**`, `*`, `?` and `{a,b}` |
+| `tests.touched` | how to run some test files: `{match: <glob>, cmd: "... {files}"}`. During development, wololo runs the tests each item created or changed, and once the change is complete every test the run touched, on the branch and against the base's code. `match` takes `**`, `*`, `?` and `{a,b}` |
+| `gates.item`, `gates.branch` | the project's cheap static checks (format, lint, typecheck, a migration check): `item` before each item's commit, on the files not committed yet; `branch` once the change is complete, on every file it changed. `{files}` takes the files; a command with it and none to give is skipped. A failing gate is fixed in place and spends no attempt |
+| `gates.base_setup` | what prepares the project for the base's code before the run's tests run against it, and again once the branch is back, such as a test database reset |
 | `tests.suite`, `tests.e2e`, `tests.suite_runs`, `tests.e2e_runs` | the full suites, run once at the end, `local` or left to `ci` |
 | `tests.follow`, `tests.rules_from` | `project` makes the project's own testing rules (in those files) win over wololo's |
 | `tests.background` | long suites run in the background; the run shows "running tests" |

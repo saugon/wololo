@@ -89,6 +89,9 @@ public func eventLine(_ event: RunEvent, lang: Lang) -> String {
         let review = es ? "revisión" : "review"
         let findings = s("findings").isEmpty ? "" : " (\(s("findings")) \(es ? "hallazgos" : "findings"))"
         return "\(es ? "Ítem" : "Item") \(s("n")): \(review) \(s("verdict"))" + findings
+    case "change.verified":
+        let count = d["criteria"]?.array?.count ?? 0
+        return es ? "Cambio verificado: \(count) criterios contra la base" : "Change verified: \(count) criteria against the base"
     case "item.committed":
         let sha = shortSHA(s("sha"))
         return "\(es ? "Ítem" : "Item") \(s("n")) \(es ? "commiteado" : "committed")" + suffix(" · ", sha) + suffix(": ", s("title"))

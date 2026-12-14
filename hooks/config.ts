@@ -46,6 +46,12 @@ export type TestsConfig = {
   background: boolean
 }
 
+// The project's cheap checks (format, lint, typecheck, a migration check): item runs on what is not committed yet, before each item's
+// commit; branch on the whole branch, once the change is complete. {files} takes the changed files (a command with it and no file to
+// give is skipped). base_setup prepares the project for the base's code, before the tests run against it and after the branch is back
+// (a test database reset to the schema in the tree).
+export type GatesConfig = { item: string[]; branch: string[]; base_setup: string[] }
+
 export type Config = {
   schema_version: number
   autonomy: Mode
@@ -65,12 +71,15 @@ export type Config = {
     reviewer: 'claude' | 'external' | 'both'
     approval: 'local' | 'pr'
     final: { skill: string; args: string }
+    // A change under this many changed lines outside tests, touching no risk_paths, is small: the final skill does not run on it.
+    small_lines: number
     gate: { check: string; rerun: string; approve: string; merge: 'queue' | 'squash' | 'merge' | 'rebase' }
   }
   isolation: 'worktree' | 'branch'
   worktree_dir: string
   branch: string
   tests: TestsConfig
+  gates: GatesConfig
   commands: {
     // Run once per run, in the work tree, before its servers start the first time: dependencies, the instance's database.
     prepare: string[]
@@ -135,7 +144,7 @@ export const DEFAULT_CONFIG: Config = {
     critic: 'claude',
     external_cmd: ['codex', 'exec', '--sandbox', 'read-only', '-'],
   },
-  review: { reviewer: 'claude', approval: 'local', final: { skill: '', args: '' }, gate: { check: '', rerun: '', approve: '', merge: 'squash' } },
+  review: { reviewer: 'claude', approval: 'local', final: { skill: '', args: '' }, small_lines: 200, gate: { check: '', rerun: '', approve: '', merge: 'squash' } },
   isolation: 'worktree',
   worktree_dir: '.claude/worktrees/wololo-{run}',
   branch: 'feat/{ref}-{slug}',
@@ -150,6 +159,7 @@ export const DEFAULT_CONFIG: Config = {
     e2e_runs: 'local',
     background: true,
   },
+  gates: { item: [], branch: [], base_setup: [] },
   commands: {
     prepare: [],
     start: [],
@@ -556,6 +566,38 @@ export function planTouched(changed: readonly string[], tests: TestsConfig): Tes
   }
   const commands = [...groups].map(([template, list]) => ({ cmd: template.replace('{files}', list.map(quote).join(' ')), files: list }))
   return { files, commands, unmatched }
+}
+
+// The gates to run on these changed files: {files} takes them all, and a command that needs them is left out when there is none.
+export function gateCommands(templates: readonly string[], changed: readonly string[]): string[] {
+  const files = [...new Set(changed)].sort()
+  return templates.flatMap(template => {
+    if (!template.includes('{files}')) return [template]
+    return files.length === 0 ? [] : [template.split('{files}').join(files.map(quote).join(' '))]
+  })
+}
+
+// How big the change is, from `git diff --numstat` against the base: the lines it adds and removes outside its tests, and the files it
+// changes in risk_paths. A change under small_lines that touches none of those is small.
+export function changeSize(
+  numstat: string,
+  patterns: readonly string[],
+  riskPaths: readonly string[],
+  smallLines: number,
+): { lines: number; risky: string[]; small: boolean } {
+  let lines = 0
+  const files: string[] = []
+  for (const line of numstat.split('\n')) {
+    const [added, removed, ...rest] = line.split('\t')
+    const file = rest.join('\t')
+    if (!file) continue
+    files.push(file)
+    if (isTestFile(file, patterns)) continue
+    // A binary file shows "-": it counts as one line, so it never makes a change look smaller than it is.
+    lines += (Number.parseInt(added ?? '', 10) || (added === '-' ? 1 : 0)) + (Number.parseInt(removed ?? '', 10) || 0)
+  }
+  const risky = riskyFiles(files, riskPaths)
+  return { lines, risky, small: lines < smallLines && risky.length === 0 }
 }
 
 export function touchedPattern(template: string): RegExp {

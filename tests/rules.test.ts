@@ -261,45 +261,30 @@ test('the answer that lifts a budget block can still extend it, by the amount th
   expect(checkEvent(extended, 'item.started', { n: 14, title: 'n' }, budgets)).toMatch(/^360 minutes .*amount/)
 })
 
-test('each attempt goes verify, review, commit, and commits the tree that was verified', async () => {
+test('an item commits once its gates and tests passed, on the tree that passed them, with no review of its own', async () => {
   const started = implementing([['item.started', { n: 1, title: 'a' }, 6]])
-  expect(checkEvent(started, 'item.reviewed', { n: 1, findings: 0, verdict: 'ok' })).toMatch(/verify it/)
-  expect(checkEvent(started, 'item.committed', { n: 1, sha: 's', commit_tree: 'tA' })).toMatch(/verify it/)
+  expect(checkEvent(started, 'item.committed', { n: 1, sha: 's', commit_tree: 'tA' })).toMatch(/gates and tests/)
   const verified = implementing([
     ['item.started', { n: 1, title: 'a' }, 6],
     ['item.verified', { n: 1, result: 'pass', worktree_tree: 'tA' }, 7],
   ])
+  expect(checkEvent(verified, 'item.committed', { n: 1, sha: 's', commit_tree: 'tA' })).toBe(null)
+  expect(checkEvent(verified, 'item.committed', { n: 1, sha: 's', commit_tree: 'tB' })).toMatch(/not the tree that passed/)
+  // A review of the item is still taken, though none is asked for.
   expect(checkEvent(verified, 'item.reviewed', { n: 1, findings: 0, verdict: 'ok' })).toBe(null)
-  expect(checkEvent(verified, 'item.committed', { n: 1, sha: 's', commit_tree: 'tA' })).toMatch(/not reviewed/)
-  const reviewed = implementing([
-    ['item.started', { n: 1, title: 'a' }, 6],
-    ['item.verified', { n: 1, result: 'pass', worktree_tree: 'tA' }, 7],
-    ['item.reviewed', { n: 1, findings: 0, verdict: 'ok' }, 8],
-  ])
-  expect(checkEvent(reviewed, 'item.committed', { n: 1, sha: 's', commit_tree: 'tA' })).toBe(null)
-  expect(checkEvent(reviewed, 'item.committed', { n: 1, sha: 's', commit_tree: 'tB' })).toMatch(/not the tree that was verified/)
-  // A failed verification, or a new attempt, needs the checks again.
+  // A failed check, or a new attempt, needs them again.
   const failedAgain = implementing([
     ['item.started', { n: 1, title: 'a' }, 6],
     ['item.verified', { n: 1, result: 'pass', worktree_tree: 'tA' }, 7],
-    ['item.reviewed', { n: 1, findings: 1, verdict: 'changes' }, 8],
-    ['item.verified', { n: 1, result: 'fail' }, 9],
+    ['item.verified', { n: 1, result: 'fail' }, 8],
   ])
-  expect(checkEvent(failedAgain, 'item.committed', { n: 1, sha: 's', commit_tree: 'tA' })).toMatch(/verify it/)
-  const reverified = implementing([
-    ['item.started', { n: 1, title: 'a' }, 6],
-    ['item.verified', { n: 1, result: 'pass', worktree_tree: 'tA' }, 7],
-    ['item.reviewed', { n: 1, findings: 1, verdict: 'changes' }, 8],
-    ['item.verified', { n: 1, result: 'pass', worktree_tree: 'tB' }, 9],
-  ])
-  expect(checkEvent(reverified, 'item.committed', { n: 1, sha: 's', commit_tree: 'tB' })).toMatch(/not reviewed/)
+  expect(checkEvent(failedAgain, 'item.committed', { n: 1, sha: 's', commit_tree: 'tA' })).toMatch(/gates and tests/)
   const retried = implementing([
     ['item.started', { n: 1, title: 'a' }, 6],
     ['item.verified', { n: 1, result: 'pass', worktree_tree: 'tA' }, 7],
-    ['item.reviewed', { n: 1, findings: 0, verdict: 'ok' }, 8],
-    ['item.started', { n: 1, title: 'a', reversal: true }, 9],
+    ['item.started', { n: 1, title: 'a', reversal: true }, 8],
   ])
-  expect(checkEvent(retried, 'item.committed', { n: 1, sha: 's', commit_tree: 'tA' })).toMatch(/verify it/)
+  expect(checkEvent(retried, 'item.committed', { n: 1, sha: 's', commit_tree: 'tA' })).toMatch(/gates and tests/)
 })
 
 test('a run approved on the PR passes Aprobar PR by itself, and still asks Aprobar spec', async () => {
@@ -331,25 +316,42 @@ test('review.waiting needs the pr stage and an open PR', async () => {
   expect(checkEvent(opened, 'pr.merged', {})).toMatch(/Unknown event type/)
 })
 
-test('with a final review configured, the implement stage ends only after it passed on the code as committed', async () => {
+test('the implement stage ends only after the change was verified as a whole and reviewed, both on the code as committed', async () => {
   const implementing = (extra: Array<[RunEvent['type'], Record<string, unknown>, number]> = []) =>
     runAt('full', [
       ['stage.entered', { stage: 'implement' }, 3],
       ...extra,
     ])
   const done = { stage: 'implement', head_tree: 'tree2' }
+  const criteria = [{ scenario: 'pays part', tests: ['a.test.ts'], failed_on_base: true }]
   expect(checkEvent(implementing(), 'stage.completed', done)).toBe(null)
-  expect(checkEvent(implementing(), 'stage.completed', done, undefined, { finalReview: true })).toMatch(/after the final review/)
-  const failed = implementing([['final_review', { verdict: 'fail', findings: 3, tree: 'tree1' }, 4]])
-  expect(checkEvent(failed, 'stage.completed', done, undefined, { finalReview: true })).toMatch(/found 3 to fix/)
-  const passedBefore = implementing([['final_review', { verdict: 'pass', findings: 1, tree: 'tree1' }, 4]])
-  expect(checkEvent(passedBefore, 'stage.completed', done, undefined, { finalReview: true })).toMatch(/changed after the final review/)
-  const passed = implementing([['final_review', { verdict: 'pass', findings: 1, tree: 'tree2' }, 4]])
-  expect(checkEvent(passed, 'stage.completed', done, undefined, { finalReview: true })).toBe(null)
+  expect(checkEvent(implementing(), 'stage.completed', done, undefined, { finalChecks: true })).toMatch(/verified as a whole/)
+  const verifiedBefore = implementing([['change.verified', { criteria, tree: 'tree1' }, 4]])
+  expect(checkEvent(verifiedBefore, 'stage.completed', done, undefined, { finalChecks: true })).toMatch(/changed after change.verified/)
+  const verified = (more: Array<[RunEvent['type'], Record<string, unknown>, number]> = []) =>
+    implementing([['change.verified', { criteria, tree: 'tree2' }, 4], ...more])
+  expect(checkEvent(verified(), 'stage.completed', done, undefined, { finalChecks: true })).toMatch(/after the final review/)
+  const failed = verified([['final_review', { verdict: 'fail', findings: 3, tree: 'tree1' }, 5]])
+  expect(checkEvent(failed, 'stage.completed', done, undefined, { finalChecks: true })).toMatch(/found 3 to fix/)
+  const passedBefore = verified([['final_review', { verdict: 'pass', findings: 1, tree: 'tree1' }, 5]])
+  expect(checkEvent(passedBefore, 'stage.completed', done, undefined, { finalChecks: true })).toMatch(/changed after the final review/)
+  const passed = verified([['final_review', { verdict: 'pass', findings: 1, tree: 'tree2' }, 5]])
+  expect(checkEvent(passed, 'stage.completed', done, undefined, { finalChecks: true })).toBe(null)
 
   expect(checkEvent(runAt('full'), 'final_review', { verdict: 'pass', findings: 0 })).toMatch(/implement stage/)
   expect(checkEvent(implementing(), 'final_review', { verdict: 'ok', findings: 0 })).toMatch(/verdict/)
   expect(checkEvent(implementing(), 'final_review', { verdict: 'pass' })).toMatch(/findings/)
+})
+
+test('change.verified names each criterion with a test that failed against the base, or why it cannot', async () => {
+  const implementing = runAt('full', [['stage.entered', { stage: 'implement' }, 3]])
+  expect(checkEvent(runAt('full'), 'change.verified', { criteria: [] })).toMatch(/implement stage/)
+  expect(checkEvent(implementing, 'change.verified', {})).toMatch(/data.criteria lists/)
+  expect(checkEvent(implementing, 'change.verified', { criteria: [] })).toMatch(/data.note/)
+  expect(checkEvent(implementing, 'change.verified', { criteria: [], note: 'only docs' })).toBe(null)
+  expect(checkEvent(implementing, 'change.verified', { criteria: [{ scenario: 'x', tests: ['a.test.ts'], failed_on_base: false }] })).toMatch(/proves nothing/)
+  expect(checkEvent(implementing, 'change.verified', { criteria: [{ scenario: 'x', tests: [], failed_on_base: false, why: 'a refactor' }] })).toBe(null)
+  expect(checkEvent(implementing, 'change.verified', { criteria: [{ scenario: 'x', tests: ['a.test.ts'], failed_on_base: true }] })).toBe(null)
 })
 
 test('a mockup is published in its stage, with its files', async () => {

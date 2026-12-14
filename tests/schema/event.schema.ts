@@ -54,6 +54,7 @@ export default {
         "item.verified",
         "item.reviewed",
         "item.committed",
+        "change.verified",
         "final_review",
         "debate.turn",
         "assumption",

@@ -85,10 +85,16 @@ function overBudget(run: Run, type: string, data: Record<string, unknown>, budge
   return null
 }
 
-// The implement stage ends only once the final review passed on the code as committed now (head_tree, which the mod adds).
-function finalReviewMissing(run: Run, data: Record<string, unknown>): string | null {
+// The implement stage ends only once the complete change was checked and reviewed on the code as committed now (head_tree, which the
+// mod adds): its gates and its tests against the base (change.verified), then its review (final_review).
+function finalChecksMissing(run: Run, data: Record<string, unknown>): string | null {
+  const verified = run.change_verified
+  const check = 'run config.gates.branch and the touched tests (tests {scope: "touched"}), run the tests against the base (against_base), and record change.verified {criteria}'
+  if (!verified) return `The implement stage ends after the change is verified as a whole: ${check}.`
+  if (typeof data.head_tree === 'string' && verified.tree !== data.head_tree)
+    return `The code changed after change.verified: ${check} again on what is committed now.`
   const review = run.final_review
-  const how = 'run the skill in config.review.final on the whole change, fix what it finds through the implement loop, and record final_review {verdict, findings}'
+  const how = 'review the whole change (config.review.reviewer, and config.review.final\'s skill when tests {scope: "touched"} says it runs), fix what it finds through the implement loop, and record final_review {verdict, findings}'
   if (!review) return `The implement stage ends after the final review: ${how}.`
   if (review.verdict !== 'pass') return `The last final review found ${review.findings} to fix: ${how} again once they are fixed.`
   if (typeof data.head_tree === 'string' && review.tree !== data.head_tree)
@@ -101,7 +107,7 @@ export function checkEvent(
   type: string,
   data: Record<string, unknown>,
   budgets?: Budgets,
-  options: { finalReview?: boolean } = {},
+  options: { finalChecks?: boolean } = {},
 ): string | null {
   if (!MODEL_EVENTS.has(type as EventType)) return `Unknown event type "${type}". Allowed: ${[...MODEL_EVENTS].join(', ')}.`
   if (run.outcome) return `The run already finished (${run.outcome}). Start a new one with /wololo.`
@@ -136,16 +142,29 @@ export function checkEvent(
       return text(data.to) ? null : 'base.changed needs data.to, the branch the run now builds on.'
     case 'stage.completed':
       if (stageIndex(data.stage as StageId) < 0) return `Unknown stage "${String(data.stage)}".`
-      return data.stage === 'implement' && options.finalReview ? finalReviewMissing(run, data) : null
+      return data.stage === 'implement' && options.finalChecks ? finalChecksMissing(run, data) : null
     case 'mockup.published':
       if (run.stage?.id !== 'mockup') return 'mockup.published comes in the mockup stage; to change the mockup later, go back to it with stage.entered {stage: "mockup", reason}.'
       if (!Array.isArray(data.files) || data.files.length === 0 || !data.files.every(text))
         return 'data.files (the mockup\'s files, relative to run_dir/mockup) is required.'
       return data.url === undefined || data.url === null || text(data.url) ? null : 'data.url is the mockup\'s page on claude.ai, or null when it stayed a local file.'
+    case 'change.verified': {
+      if (run.stage?.id !== 'implement') return 'change.verified comes in the implement stage, after the last item.'
+      if (!Array.isArray(data.criteria)) return 'data.criteria lists each acceptance criterion: {scenario, tests: [files], failed_on_base: true|false, why?}.'
+      if (data.criteria.length === 0)
+        return text(data.note) ? null : 'data.criteria is empty: say in data.note why no criterion has a test (no behaviour change, only docs).'
+      const bad = data.criteria.find(
+        (c: unknown) =>
+          !c || typeof c !== 'object' || !text((c as Record<string, unknown>).scenario) || !((c as Record<string, unknown>).failed_on_base === true || text((c as Record<string, unknown>).why)),
+      )
+      return bad
+        ? 'Each criterion needs scenario, the tests that prove it, and failed_on_base: true (its test failed against the base\'s code), or why: the reason it cannot fail there (a refactor with no change in behaviour). A test that passes against the base proves nothing: make it fail there first.'
+        : null
+    }
     case 'final_review':
       if (run.stage?.id !== 'implement') return 'final_review comes in the implement stage, after the last item.'
       if (!['pass', 'fail'].includes(String(data.verdict))) return 'data.verdict must be pass (nothing left to fix) or fail.'
-      return typeof data.findings === 'number' ? null : 'data.findings (how many the skill reported) is required.'
+      return typeof data.findings === 'number' ? null : 'data.findings (how many the review reported) is required.'
     case 'gate.requested':
     case 'gate.resolved': {
       const gate = data.gate as StageId
@@ -183,13 +202,11 @@ export function checkEvent(
     case 'item.committed': {
       if (typeof data.n !== 'number') return 'data.n (the item number) is required.'
       const item = run.items.list?.find(entry => entry.n === data.n)
-      // Each attempt goes verify, review, commit, in that order: a review of unverified code, or a commit nobody reviewed, is refused.
-      if (!item?.verified) return `Item ${data.n} has no passing verification since it started: verify it (item.verified) before ${type === 'item.reviewed' ? 'reviewing' : 'committing'} it.`
+      // Each item passes its gates and its tests before its commit; the review is of the whole change, once it is complete.
+      if (!item?.verified) return `Item ${data.n} has not passed its gates and tests since it started: run them (tests {scope: "item"}) and record item.verified before ${type === 'item.reviewed' ? 'reviewing' : 'committing'} it.`
       if (type === 'item.reviewed') return null
-      if (item.reviewed_at == null || item.reviewed_at < item.verified.at)
-        return `Item ${data.n} was not reviewed since its last verification: review it (item.reviewed) before committing it.`
       if (item.verified.tree && typeof data.commit_tree === 'string' && data.commit_tree !== item.verified.tree)
-        return `The commit of item ${data.n} is not the tree that was verified: something changed after verification. Verify and review it again, then commit.`
+        return `The commit of item ${data.n} is not the tree that passed its gates and tests: something changed after. Run them again, then commit.`
       return null
     }
     case 'paused':

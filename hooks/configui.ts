@@ -162,7 +162,7 @@ export const SECTIONS: Section[] = [
           {
             value: 'wololo',
             label: t('las de wololo', "wololo's"),
-            help: t('los tocados por ítem y la suite al final', 'touched tests per item, the suite at the end'),
+            help: t('gates y tests tocados por ítem; contra la base y la suite al final', 'gates and touched tests per item; against the base and the suite at the end'),
           },
           {
             value: 'project',
@@ -176,6 +176,24 @@ export const SECTIONS: Section[] = [
         path: 'tests.rules_from',
         label: t('Reglas del proyecto en', 'Project rules in'),
         help: t('un archivo por línea', 'one file per line'),
+      },
+      {
+        kind: 'list',
+        path: 'gates.item',
+        label: t('Gates por ítem', 'Gates per item'),
+        help: t('formato, lint, typecheck; {files} toma los archivos sin commitear', 'format, lint, typecheck; {files} takes the uncommitted files'),
+      },
+      {
+        kind: 'list',
+        path: 'gates.branch',
+        label: t('Gates de la rama', 'Branch gates'),
+        help: t('al final, sobre todo lo que cambió', 'at the end, on everything that changed'),
+      },
+      {
+        kind: 'list',
+        path: 'gates.base_setup',
+        label: t('Preparar para la base', 'Prepare for the base'),
+        help: t('antes y después de correr los tests contra la base (p. ej. resetear la DB de test)', 'before and after the tests run against the base (e.g. reset the test DB)'),
       },
       {
         kind: 'list',
@@ -597,6 +615,7 @@ export function detectedRows(project: unknown, repo: string, base: string, lang:
   ).map(([role, agent]) => `${role} → ${String(agent)}`)
   const rows: Array<[string, string[]]> = [
     ['Repo', [`${repo} · base ${base}`]],
+    ['Gates', [...new Set([...list('gates.item'), ...list('gates.branch')].map(String))]],
     ['Tests', touched],
     [es ? 'Suite' : 'Suite', list('tests.suite').map(String)],
     ['E2E', list('tests.e2e').map(String)],

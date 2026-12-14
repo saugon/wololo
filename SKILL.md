@@ -137,7 +137,8 @@ The run enforces the budgets itself: past `budgets.design_reversals` for an item
 - Write and update the run's files with Write and Edit, never with shell redirection (`cat >>`, `echo >`): the mod approves those tools in `run_dir` without asking, and a shell write stops the run on a permission prompt.
 
 **Tests.**
-- During development, each item runs the tests it created or changed, as `mcp__wololo__tests {scope: "item"}` lists them; once before the suite, every test the run touched (`scope: "touched"`).
+- During development, each item runs the project's cheap gates (`config.gates.item`: format, lint, typecheck) and the tests it created or changed, as `mcp__wololo__tests {scope: "item"}` lists them, and commits; no verifier or reviewer per item.
+- Once the change is complete: the branch's gates and every test the run touched (`scope: "touched"`), each criterion's test run against the base's code (`mcp__wololo__against_base`, always finished), and one review of the whole change (`stages/04-implement.md`, **The complete change**).
 - Once every item is done, run the full suite (`scope: "suite"`). It runs locally or is left to CI, as the config says.
 - When `config.tests.follow` is `project`, read `config.tests.rules_from` before the first item; the project's rules win wherever they differ.
 - A suite that takes long runs in the background; the mod shows "corriendo tests".

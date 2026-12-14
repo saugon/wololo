@@ -976,12 +976,33 @@
         }
       }
     },
+    "change_verified": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "The latest check of the complete change: its gates passed and each acceptance criterion's test failed against the base's code, on the committed tree it saw.",
+      "properties": {
+        "tree": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "criteria": {
+          "type": "integer"
+        },
+        "at": {
+          "type": "number"
+        }
+      }
+    },
     "final_review": {
       "type": [
         "object",
         "null"
       ],
-      "description": "The latest review of the whole change by config.review.final's skill, and the committed tree it saw.",
+      "description": "The latest review of the whole change (config.review.reviewer, and config.review.final's skill unless the change is small), and the committed tree it saw.",
       "properties": {
         "verdict": {
           "enum": [

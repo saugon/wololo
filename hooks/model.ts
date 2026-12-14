@@ -79,6 +79,7 @@ export const EVENT_TYPES = [
   'item.verified',
   'item.reviewed',
   'item.committed',
+  'change.verified',
   'final_review',
   'debate.turn',
   'assumption',
@@ -130,6 +131,7 @@ export const MODEL_EVENTS: ReadonlySet<EventType> = new Set<EventType>([
   'item.verified',
   'item.reviewed',
   'item.committed',
+  'change.verified',
   'final_review',
   'debate.turn',
   'assumption',
@@ -376,7 +378,11 @@ export type Run = {
   outcome: Outcome | null
   summary: string | null
   doing?: { text: string; since: number } | null
-  // The latest review of the whole change by config.review.final's skill: its verdict, findings, and the committed tree it saw.
+  // The latest check of the complete change: the branch's gates passed, and each acceptance criterion's test failed against the base's
+  // code (or says why it cannot), on the committed tree it saw.
+  change_verified?: { tree: string | null; criteria: number; at: number } | null
+  // The latest review of the whole change (config.review.reviewer, and config.review.final's skill unless the change is small): its
+  // verdict, findings, and the committed tree it saw.
   final_review?: { verdict: 'pass' | 'fail'; findings: number; tree: string | null; at: number } | null
   usage?: Partial<Record<StageId, StageUsage>>
   time?: Partial<Record<StageId, StageTime>>
@@ -742,6 +748,13 @@ export function apply(run: Run, ev: RunEvent): Run {
       break
     case 'signing.done':
       r.counts.unsigned = 0
+      break
+    case 'change.verified':
+      r.change_verified = {
+        tree: typeof d.tree === 'string' ? d.tree : null,
+        criteria: Array.isArray(d.criteria) ? d.criteria.length : 0,
+        at: ev.ts,
+      }
       break
     case 'final_review':
       r.final_review = {
@@ -1329,6 +1342,7 @@ const DIGEST_TYPES: ReadonlySet<EventType> = new Set<EventType>([
   'unblocked',
   'item.committed',
   'item.verified',
+  'change.verified',
   'final_review',
   'pr.opened',
   'pr.ready',
@@ -1362,6 +1376,8 @@ export function sinceLastSeen(run: Run, events: readonly RunEvent[], sinceSecond
           return `✓ item ${String(d.n)} ${typeof d.title === 'string' ? d.title : ''}`.trim()
         case 'item.verified':
           return d.result === 'pass' ? '' : `✗ item ${String(d.n)}: ${String(d.result)}`
+        case 'change.verified':
+          return `✓ cambio verificado: ${Array.isArray(d.criteria) ? d.criteria.length : 0} criterios contra la base`
         case 'ci.updated':
           return `CI: ${String(d.state)}`
         case 'pr.opened':

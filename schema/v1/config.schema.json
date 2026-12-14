@@ -100,6 +100,11 @@
             }
           }
         },
+        "small_lines": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "A change under this many changed lines outside tests, touching no risk_paths, is small: config.review.final's skill does not run on it."
+        },
         "gate": {
           "type": "object",
           "description": "The project's own review of the PR (an AI review that leaves a check on the head commit): the card follows it to say when the PR is safe to approve, and /wololo approve and /wololo review act on it. The run never asks for the review again by itself.",
@@ -429,6 +434,33 @@
         },
         "background": {
           "type": "boolean"
+        }
+      }
+    },
+    "gates": {
+      "type": "object",
+      "description": "The project's cheap checks: format, lint, typecheck, a migration check. {files} takes the changed files; a command with it and no file to give is skipped.",
+      "properties": {
+        "item": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Before each item's commit, on what is not committed yet."
+        },
+        "branch": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Once the change is complete, on the whole branch."
+        },
+        "base_setup": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Prepares the project for the base's code before the run's tests run against it, and again once the branch is back (e.g. a test database reset)."
         }
       }
     },

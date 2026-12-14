@@ -6,8 +6,11 @@ import {
   type AdapterPoint,
   type Config,
   DEFAULT_CONFIG,
+  changeSize,
   envPrefix,
   expand,
+  gateCommands,
+  isTestFile,
   LAUNCH_FLAGS,
   merge,
   type Overrides,
@@ -1665,13 +1668,12 @@ async function recordEvent($: Engine, input: Record<string, unknown>): Promise<s
     data.worktree_tree = await worktreeTree($, worktree, runDir(paths, run.id))
   if (worktree && type === 'item.committed' && typeof data.sha === 'string')
     data.commit_tree = await git($, worktree, ['rev-parse', `${data.sha}^{tree}`])
-  const finalReview = config.review.final.skill.trim() !== ''
-  const isFinalCheck = type === 'final_review' || (type === 'stage.completed' && data.stage === 'implement' && finalReview)
+  const isFinalCheck = type === 'final_review' || type === 'change.verified' || (type === 'stage.completed' && data.stage === 'implement')
   if (isFinalCheck) {
     const head = await git($, run.project.worktree ?? run.project.path, ['rev-parse', 'HEAD^{tree}'])
-    data[type === 'final_review' ? 'tree' : 'head_tree'] = head
+    data[type === 'stage.completed' ? 'head_tree' : 'tree'] = head
   }
-  const problem = checkEvent(run, type, data, config.budgets, { finalReview })
+  const problem = checkEvent(run, type, data, config.budgets, { finalChecks: true })
   if (problem) return fail(problem)
   if (config.risk_paths.length > 0 && worktree) {
     const risky = await riskyChange($, type, data)
@@ -2260,7 +2262,7 @@ async function togglePane($: Engine, input: Record<string, unknown>): Promise<st
 }
 
 // The tools only a run uses: deferred until one is active in the session.
-const RUN_TOOLS: ReadonlySet<string> = new Set(['event', 'tests', 'publish', 'external_turn', 'run_adapter', 'commit_unsigned'])
+const RUN_TOOLS: ReadonlySet<string> = new Set(['event', 'tests', 'against_base', 'publish', 'external_turn', 'run_adapter', 'commit_unsigned'])
 const RUN_TOOLS_NOTE = `Until the next prompt, the run's own tools load with ToolSearch "select:${[...RUN_TOOLS].map(name => `${TOOL_PREFIX}${name}`).join(',')}".`
 
 async function exposeRunTools($: Engine): Promise<void> {
@@ -2305,7 +2307,7 @@ const TOOLS: ReadonlyArray<{ name: string; description: string; inputSchema: Rec
   {
     name: 'event',
     description:
-      "Records a transition or a fact of the active run so the person can see it (band, pane, status line, dashboards). The run refuses transitions out of order: a skipped stage, a gate resolved without the person's answer. Types: stage.entered {stage, reason?}, stage.completed {stage, note?}, gate.requested {gate}, gate.resolved {gate, outcome: approved|changes|rejected, by: user|auto}, risk.set {risk, reason}, plan.ready {items:[titles]}, item.started {n, title, reversal?}, item.verified {n, result: pass|fail, tree}, item.reviewed {n, findings, verdict}, item.committed {n, sha, title}, final_review {verdict: pass|fail, findings} (the review of the whole change by config.review.final's skill, after the last item; the implement stage completes only after a pass on the code as committed then), debate.turn {stage, role, round, model, verdict, file}, doing {text} (one plain sentence on what is being done and why, whenever something long starts), assumption {text, stage}, decision {text, by}, corrected {text}, blocked {reason}, unblocked {}, ci.updated {state: pending|passing|failing}, branch.named {slug} (renames the run's branch from config.branch with that slug, a few words on what the change does; at the start of the plan stage, before anything is pushed), base.changed {to, reason?} (when the branch moves onto another base, e.g. the base merged and the branch was rebased onto main), instance.used {slot, reason} (the person asked to run the servers on another instance than the work tree's: the card's ports and databases follow it; {slot: null} goes back to the work tree's), pr.opened {url, number, draft}, pr.ready {}, review.waiting {} (the PR is ready with CI green: the run stays open in review until the PR merges or the person ends it), screenshot.saved {file, caption}, run.finished {outcome: done|failed|cancelled, summary}.",
+      "Records a transition or a fact of the active run so the person can see it (band, pane, status line, dashboards). The run refuses transitions out of order: a skipped stage, a gate resolved without the person's answer. Types: stage.entered {stage, reason?}, stage.completed {stage, note?}, gate.requested {gate}, gate.resolved {gate, outcome: approved|changes|rejected, by: user|auto}, risk.set {risk, reason}, plan.ready {items:[titles]}, item.started {n, title, reversal?}, item.verified {n, result: pass|fail, tree} (the item's gates and tests passed: the commit must be that tree), item.committed {n, sha, title}, change.verified {criteria: [{scenario, tests, failed_on_base, why?}], note?} (after the last item: the branch's gates and touched tests passed, and each criterion's test failed against the base's code, through against_base), final_review {verdict: pass|fail, findings} (the review of the whole change; the implement stage completes only after change.verified and a passing final_review on the code as committed then), debate.turn {stage, role, round, model, verdict, file}, doing {text} (one plain sentence on what is being done and why, whenever something long starts), assumption {text, stage}, decision {text, by}, corrected {text}, blocked {reason}, unblocked {}, ci.updated {state: pending|passing|failing}, branch.named {slug} (renames the run's branch from config.branch with that slug, a few words on what the change does; at the start of the plan stage, before anything is pushed), base.changed {to, reason?} (when the branch moves onto another base, e.g. the base merged and the branch was rebased onto main), instance.used {slot, reason} (the person asked to run the servers on another instance than the work tree's: the card's ports and databases follow it; {slot: null} goes back to the work tree's), pr.opened {url, number, draft}, pr.ready {}, review.waiting {} (the PR is ready with CI green: the run stays open in review until the PR merges or the person ends it), screenshot.saved {file, caption}, run.finished {outcome: done|failed|cancelled, summary}.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -2378,8 +2380,14 @@ const TOOLS: ReadonlyArray<{ name: string; description: string; inputSchema: Rec
   {
     name: 'tests',
     description:
-      'Says which tests to run now, from the config\'s tests block. scope "item": the test files changed and not yet committed (the item being verified), grouped into ready-to-run commands, plus the ones no configured command matches. scope "touched": the same for every test file this run created or changed against its base, committed or not: the whole branch, once before the suite. scope "suite": the full-suite and e2e commands, and whether they run locally or are left to CI. Run every command it returns exactly as written, from the work tree.',
+      'Says which checks and tests to run now, from the config\'s gates and tests blocks. scope "item": gates, config.gates.item on the files not committed yet, and the test files changed and not yet committed (the item being checked), grouped into ready-to-run commands, plus the ones no configured command matches. scope "touched": config.gates.branch on every file the branch changed, the same for every test file this run created or changed against its base, committed or not, and change: how many lines it changes outside tests, the risk_paths it touches, whether it is small and whether config.review.final\'s skill runs on it; once the change is complete. scope "suite": the full-suite and e2e commands, and whether they run locally or are left to CI. Run every command it returns exactly as written, from the work tree.',
     inputSchema: { type: 'object', properties: { scope: { type: 'string', enum: ['item', 'touched', 'suite'] } }, required: ['scope'] },
+  },
+  {
+    name: 'against_base',
+    description:
+      'Runs the run\'s tests against the base\'s code, to show each acceptance criterion\'s test fails without the change. start (every item committed, the tree clean): puts every path the branch changed outside its tests back as the base has it, and returns the setup commands (config.gates.base_setup) and the commands that run the branch\'s tests. finish: brings the branch back as committed; call it always after start, even when a test run failed.',
+    inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['start', 'finish'] } }, required: ['action'] },
   },
   {
     name: 'publish',
@@ -2565,6 +2573,76 @@ async function changedFiles($: Engine, dir: string, base: string | null): Promis
   return lists.flatMap(list => (list ? list.split('\n') : [])).filter(Boolean)
 }
 
+// The base the branch is measured against: origin/<base> when it is there, else the local branch.
+async function baseRef($: Engine, dir: string): Promise<string> {
+  const base = run?.project.base ?? config.pr.base
+  return (await git($, dir, ['rev-parse', '--verify', '--quiet', `origin/${base}`])) ? `origin/${base}` : base
+}
+
+type AgainstBase = { from: string; deleted: string[]; at: number }
+
+// The run's tests against the base's code, to show each fails without the change: start puts every path the branch changed outside its
+// tests back as the base has it (a file the branch added goes, one it deleted comes back), and finish brings the branch back, as committed.
+// Only on a clean tree, so finish loses nothing; the state is kept in run_dir/against-base.json, so a session that stopped in between
+// still finishes it.
+async function againstBase($: Engine, input: Record<string, unknown>): Promise<string> {
+  if (!run || run.outcome || !paths) return fail('No active run in this session.')
+  const dir = workdir()
+  const marker = `${runDir(paths, run.id)}/against-base.json`
+  const read = await readJson<AgainstBase>($, marker)
+  const pending = read && typeof read.from === 'string' ? read : undefined
+  const prefix = envPrefix(config.env)
+  const setup = config.gates.base_setup.map(command => withEnv(command, prefix))
+  if (input.action === 'finish') {
+    if (!pending) return ok({ back: true, note: 'Nothing was restored: the branch is as committed.' })
+    const restored = await git($, dir, ['restore', '--source=HEAD', '--staged', '--worktree', '--', '.'])
+    // The files the branch deleted came back untracked: they go again.
+    if (restored !== null && pending.deleted.length > 0) await git($, dir, ['clean', '-f', '-q', '--', ...pending.deleted])
+    const status = await git($, dir, ['status', '--porcelain'])
+    if (restored === null || status === null || status !== '')
+      return fail(`The branch is not back as committed yet: \`git status --porcelain\` lists\n${(status ?? '').slice(0, 1_500)}\nPut it back with \`git restore --source=HEAD --staged --worktree -- .\` and remove what the base brought back, then call against_base {action: "finish"} again.`)
+    // Emptied rather than removed: an empty file reads as nothing pending.
+    await writeAtomic($, marker, '')
+    return ok({
+      back: true,
+      setup,
+      next: setup.length > 0 ? 'Run each setup command again, so the project is ready for the branch\'s code, then record change.verified.' : 'Record change.verified.',
+    })
+  }
+  if (input.action !== 'start') return fail('action is start or finish.')
+  if (run.stage?.id !== 'implement') return fail('against_base comes in the implement stage, once every item is committed.')
+  if (pending) return fail('The base\'s code is already in place: run the tests, then call against_base {action: "finish"}.')
+  const status = await git($, dir, ['status', '--porcelain'])
+  if (status === null) return fail(`git status failed in ${dir}.`)
+  if (status !== '') return fail(`Commit everything first: the work tree has changes not committed, which the branch would not get back.\n${status.slice(0, 1_000)}`)
+  const from = await git($, dir, ['merge-base', await baseRef($, dir), 'HEAD'])
+  if (!from) return fail('No merge base with the base branch: fetch it and try again.')
+  const list = async (args: string[]) => ((await git($, dir, ['diff', '--name-only', '--no-renames', ...args, from, 'HEAD'])) ?? '').split('\n').filter(Boolean)
+  const changed = await list([])
+  const deleted = await list(['--diff-filter=D'])
+  const tests = changed.filter(file => isTestFile(file, config.tests.patterns) && !deleted.includes(file))
+  const code = changed.filter(file => !isTestFile(file, config.tests.patterns))
+  const plan = planTouched(tests, config.tests)
+  if (plan.files.length === 0) return fail('The branch adds or changes no test file: a behaviour change without a test is not done.')
+  if (code.length === 0) return fail('The branch changes only tests: there is no code of its own to take away. Say so in change.verified.')
+  const state: AgainstBase = { from, deleted: deleted.filter(file => !isTestFile(file, config.tests.patterns)), at: await nowSeconds($) }
+  await writeAtomic($, marker, `${JSON.stringify(state, null, 2)}\n`)
+  const restored = await git($, dir, ['restore', `--source=${from}`, '--', ...code])
+  if (restored === null) {
+    await againstBase($, { action: 'finish' })
+    return fail('git restore of the base\'s code failed; the branch is back as committed.')
+  }
+  await emit($, 'doing', { text: run.lang === 'es' ? 'Corriendo los tests de la run contra el código de la base' : 'Running the run\'s tests against the base\'s code' })
+  return ok({
+    from,
+    restored: code.length,
+    setup,
+    commands: plan.commands.map(command => ({ ...command, cmd: withEnv(command.cmd, prefix) })),
+    unmatched: plan.unmatched,
+    next: 'Run each setup command, then each command (and the unmatched files the way the project documents), in the foreground with output to a file. Each acceptance criterion\'s test should fail here: one that passes proves nothing. Then call against_base {action: "finish"}, always, even after a failure.',
+  })
+}
+
 async function testsToRun($: Engine, input: Record<string, unknown>): Promise<string> {
   if (!run) return fail('No active run in this session.')
   const tests = config.tests
@@ -2586,10 +2664,22 @@ async function testsToRun($: Engine, input: Record<string, unknown>): Promise<st
       e2e_needs_servers: tests.e2e.length > 0 && config.commands.start.length > 0,
     })
   }
-  const changed = await changedFiles($, workdir(), input.scope === 'item' ? null : (run.project.base ?? config.pr.base))
+  const isItem = input.scope === 'item'
+  const changed = await changedFiles($, workdir(), isItem ? null : (run.project.base ?? config.pr.base))
   const plan = planTouched(changed, tests)
+  const gates = gateCommands(isItem ? config.gates.item : config.gates.branch, changed).map(command => withEnv(command, prefix))
+  let change: (ReturnType<typeof changeSize> & { final_skill: boolean }) | undefined
+  if (!isItem) {
+    const dir = workdir()
+    const from = await git($, dir, ['merge-base', await baseRef($, dir), 'HEAD'])
+    const numstat = from ? ((await git($, dir, ['diff', '--numstat', '--no-renames', from])) ?? '') : ''
+    const size = changeSize(numstat, tests.patterns, config.risk_paths, config.review.small_lines)
+    change = { ...size, final_skill: config.review.final.skill.trim() !== '' && !size.small }
+  }
   return ok({
     ...common,
+    gates,
+    ...(change ? { change } : {}),
     ...plan,
     commands: plan.commands.map(command => ({ ...command, cmd: withEnv(command.cmd, prefix) })),
     note:
@@ -2625,6 +2715,8 @@ async function handleOwnTool($: Engine, name: string, input: Record<string, unkn
       return togglePane($, input)
     case 'tests':
       return testsToRun($, input)
+    case 'against_base':
+      return againstBase($, input)
     case 'review_config': {
       const proposal = isObject(input.proposal) ? input.proposal : {}
       const opened = await openConfig($, 'review', proposal)
@@ -4133,7 +4225,7 @@ export const register: Register = (on, options) => {
 function canCompact(r: Run, asked: boolean): boolean {
   const current = r.stage?.id === 'implement' ? r.items.current : null
   const isBarelyStarted =
-    asked && current !== null && current.since >= compactAskedAt && !r.agents.some(a => a.started_at >= compactAskedAt)
+    asked && current !== null && (current.since ?? 0) >= compactAskedAt && !r.agents.some(a => a.started_at >= compactAskedAt)
   return (
     !r.outcome &&
     !live.isTurnRunning &&

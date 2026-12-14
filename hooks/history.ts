@@ -117,6 +117,10 @@ function describe(ev: RunEvent, lang: Lang): Entry[] {
         `${es ? 'Ítem' : 'Item'} ${str(d.n)}: ${es ? 'revisión' : 'review'} ${str(d.verdict)} (${str(d.findings)} ${es ? 'hallazgos' : 'findings'})`,
         false,
       )
+    case 'change.verified': {
+      const count = Array.isArray(d.criteria) ? d.criteria.length : 0
+      return one('✓', es ? `Cambio verificado: ${count} criterios contra la base` : `Change verified: ${count} criteria against the base`)
+    }
     case 'final_review':
       return one(
         d.verdict === 'pass' ? '✓' : '✕',
