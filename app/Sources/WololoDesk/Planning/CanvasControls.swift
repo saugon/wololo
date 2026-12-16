@@ -1,13 +1,13 @@
 import SwiftUI
 import WololoKit
 
-/// The zoom control in the bar under the canvas: − / the zoom (back to 100 %) / + | Ajustar | the node size.
+/// The zoom control in the bar under the canvas: − / the zoom (back to 100 %) / + | Ajustar | the nodes' width.
 struct CanvasControls: View {
     let zoom: Double
     let zoomBy: (Double) -> Void
     let fit: () -> Void
-    let nodeScale: Double
-    let setNodeScale: (Double) -> Void
+    let nodeWidth: Double
+    let setNodeWidth: (Double) -> Void
 
     @Environment(\.theme) private var theme
 
@@ -29,16 +29,16 @@ struct CanvasControls: View {
         .overlay { RoundedRectangle(cornerRadius: theme.r(8)).strokeBorder(theme.border, lineWidth: 1) }
     }
 
-    /// Chicos / Medianos / Grandes. A size not on the list (a hand edit) shows as its percentage.
+    /// Angostos / Medianos / Anchos / Muy anchos. A width not on the list (a hand edit) shows as its percentage.
     private var sizeMenu: some View {
-        let current = GoalNodeMetrics.scales.first { abs($0.value - nodeScale) < 0.001 }?.label
-            ?? "\(Int((nodeScale * 100).rounded()))%"
+        let current = GoalNodeMetrics.widths.first { abs($0.value - nodeWidth) < 0.001 }?.label
+            ?? "\(Int((nodeWidth * 100).rounded()))%"
         return Menu {
-            ForEach(GoalNodeMetrics.scales, id: \.value) { option in
+            ForEach(GoalNodeMetrics.widths, id: \.value) { option in
                 Button {
-                    setNodeScale(option.value)
+                    setNodeWidth(option.value)
                 } label: {
-                    if abs(option.value - nodeScale) < 0.001 {
+                    if abs(option.value - nodeWidth) < 0.001 {
                         Label(option.label, systemImage: "checkmark")
                     } else {
                         Text(option.label)
@@ -54,8 +54,8 @@ struct CanvasControls: View {
         .menuIndicator(.visible)
         .fixedSize()
         .padding(.horizontal, 6)
-        .help("Tamaño de los nodos: tocá Ordenar para reacomodarlos a la medida nueva")
-        .accessibilityLabel("Tamaño de los nodos")
+        .help("Ancho de los nodos, para que entre más texto: tocá Ordenar para reacomodarlos a la medida nueva")
+        .accessibilityLabel("Ancho de los nodos")
     }
 
     private func control(_ text: String, label: String, width: CGFloat?, action: @escaping () -> Void) -> some View {

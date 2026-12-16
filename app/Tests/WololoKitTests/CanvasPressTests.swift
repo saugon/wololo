@@ -4,11 +4,11 @@ import XCTest
 final class CanvasPressTests: XCTestCase {
     override func setUp() {
         super.setUp()
-        GoalNodeMetrics.scale = 1
+        GoalNodeMetrics.widthScale = 1
     }
 
     override func tearDown() {
-        GoalNodeMetrics.scale = GoalNodeMetrics.defaultScale
+        GoalNodeMetrics.widthScale = GoalNodeMetrics.defaultWidth
         super.tearDown()
     }
 

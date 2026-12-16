@@ -4,11 +4,11 @@ import XCTest
 final class GoalLayoutTests: XCTestCase {
     override func setUp() {
         super.setUp()
-        GoalNodeMetrics.scale = 1
+        GoalNodeMetrics.widthScale = 1
     }
 
     override func tearDown() {
-        GoalNodeMetrics.scale = GoalNodeMetrics.defaultScale
+        GoalNodeMetrics.widthScale = GoalNodeMetrics.defaultWidth
         super.tearDown()
     }
 
@@ -61,14 +61,15 @@ final class GoalLayoutTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(layout["E"]).x - XCTUnwrap(layout["B"]).x, 200)
     }
 
-    func testLargerNodesKeepTheGapsBetweenThem() throws {
-        GoalNodeMetrics.scale = 1.5
+    func testWiderNodesKeepTheirHeightAndTheGapsBetweenThem() throws {
+        GoalNodeMetrics.widthScale = 1.5
         let layout = mockup.layeredLayout()
-        XCTAssertEqual(GoalNodeMetrics.stepSize, CanvasSize(width: 252, height: 108))
-        XCTAssertEqual(try XCTUnwrap(layout["A"]).y - XCTUnwrap(layout["B"]).y, 108 + 80)
+        XCTAssertEqual(GoalNodeMetrics.stepSize, CanvasSize(width: 252, height: 72))
+        XCTAssertEqual(GoalNodeMetrics.finalSize, CanvasSize(width: 192, height: 84))
+        XCTAssertEqual(try XCTUnwrap(layout["A"]).y - XCTUnwrap(layout["B"]).y, 72 + 80)
         XCTAssertEqual(try XCTUnwrap(layout["D"]).x - XCTUnwrap(layout["A"]).x, 252 + 32)
-        GoalNodeMetrics.scale = 9
-        XCTAssertEqual(GoalNodeMetrics.scale, GoalNodeMetrics.defaultScale)
+        GoalNodeMetrics.widthScale = 9
+        XCTAssertEqual(GoalNodeMetrics.widthScale, GoalNodeMetrics.defaultWidth)
     }
 
     func testLayoutKeepsTheCurrentLeftToRightOrderThenCreationOrder() throws {

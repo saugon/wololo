@@ -36,11 +36,11 @@ final class AppState {
     var gridColumns = 0 {
         didSet { if gridColumns != oldValue { planningPrefs.gridColumns = gridColumns } }
     }
-    /// How big the planning canvas draws its nodes; layout and hit-testing read it from `GoalNodeMetrics.scale`.
-    var nodeScale = GoalNodeMetrics.defaultScale {
+    /// How wide the planning canvas draws its nodes; layout and hit-testing read it from `GoalNodeMetrics.widthScale`.
+    var nodeWidth = GoalNodeMetrics.defaultWidth {
         didSet {
-            GoalNodeMetrics.scale = nodeScale
-            if nodeScale != oldValue { planningPrefs.nodeScale = nodeScale }
+            GoalNodeMetrics.widthScale = nodeWidth
+            if nodeWidth != oldValue { planningPrefs.nodeWidth = nodeWidth }
         }
     }
     /// The run whose detail the window shows instead of the board. Another run opens on its timeline.
@@ -114,7 +114,7 @@ final class AppState {
             tab = planningPrefs.tab
             boardMode = planningPrefs.boardMode
             gridColumns = planningPrefs.gridColumns
-            nodeScale = planningPrefs.nodeScale
+            nodeWidth = planningPrefs.nodeWidth
             selectedProjectID = planningPrefs.selectedProjectID
             selectedGoalID = planningPrefs.selectedGoalID
         }

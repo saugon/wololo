@@ -1,7 +1,7 @@
 import SwiftUI
 import WololoKit
 
-/// A step on the canvas, at its size at scale 1 (`GoalNodeMetrics.baseStepSize`) times `scale`: the status in small caps with
+/// A step on the canvas, at its size (`GoalNodeMetrics.baseStepSize`, `widthScale` times as wide) times `scale`: the status in small caps with
 /// its mark, the title and the mono meta line. A blocked step is dashed and dimmer, so what can start stands out.
 /// The canvas draws it at its largest zoom and scales it down, since a view scaled up is a stretched picture of itself
 /// and blurs, while one scaled down stays sharp.
@@ -13,6 +13,8 @@ struct NodeCard: View {
     /// Lit while a new arrow is dragged over it and would be accepted.
     let isDropTarget: Bool
     var scale: CGFloat = 1
+    /// How many times wider than `baseStepSize` it is drawn, so a longer title fits.
+    var widthScale: CGFloat = 1
 
     @Environment(\.theme) private var theme
 
@@ -46,7 +48,7 @@ struct NodeCard: View {
         .truncationMode(.tail)
         .padding(.horizontal, 12 * k)
         .padding(.vertical, 10 * k)
-        .frame(width: GoalNodeMetrics.baseStepSize.width * k, height: GoalNodeMetrics.baseStepSize.height * k, alignment: .topLeading)
+        .frame(width: GoalNodeMetrics.baseStepSize.width * widthScale * k, height: GoalNodeMetrics.baseStepSize.height * k, alignment: .topLeading)
         .background(isBlocked ? theme.ground : theme.surface, in: shape)
         .overlay {
             shape.strokeBorder(isBlocked ? color.opacity(0.4) : theme.border,
@@ -64,15 +66,16 @@ struct NodeCard: View {
     }
 }
 
-/// The goal itself, drawn last as a pill (`GoalNodeMetrics.baseFinalSize` times `scale`): "Objetivo" over its title. It takes the done
+/// The goal itself, drawn last as a pill (`GoalNodeMetrics.baseFinalSize`, `widthScale` times as wide, times `scale`): "Objetivo" over its title. It takes the done
 /// color once everything that reaches it is done.
 struct FinalNodeCard: View {
     let title: String
     let isDone: Bool
     let isSelected: Bool
     let isDropTarget: Bool
-    /// As `NodeCard.scale`.
+    /// As `NodeCard.scale` and `NodeCard.widthScale`.
     var scale: CGFloat = 1
+    var widthScale: CGFloat = 1
 
     @Environment(\.theme) private var theme
 
@@ -93,7 +96,7 @@ struct FinalNodeCard: View {
         }
         .padding(.horizontal, 14 * k)
         .padding(.vertical, 10 * k)
-        .frame(width: GoalNodeMetrics.baseFinalSize.width * k, height: GoalNodeMetrics.baseFinalSize.height * k)
+        .frame(width: GoalNodeMetrics.baseFinalSize.width * widthScale * k, height: GoalNodeMetrics.baseFinalSize.height * k)
         .background(theme.surfaceHover, in: pill)
         .overlay { pill.strokeBorder(isDone ? theme.style(.done).color : theme.borderHover, lineWidth: 1 * k) }
         .overlay {

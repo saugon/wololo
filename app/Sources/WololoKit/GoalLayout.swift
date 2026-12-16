@@ -3,22 +3,23 @@ import Foundation
 /// The sizes nodes are drawn at. They live here, not in the view, because layout, hit-testing and the free
 /// spot all need them and must agree with what is drawn.
 public enum GoalNodeMetrics {
-    /// A step at scale 1; the canvas draws it at `scale` times this, its text included.
+    /// A step at width 1; the canvas draws it `widthScale` times as wide, at the same height and with the same text.
     public static let baseStepSize = CanvasSize(width: 168, height: 72)
     /// The final node is a pill, narrower and taller than a step so it reads as the goal, not one more task.
     public static let baseFinalSize = CanvasSize(width: 128, height: 84)
-    /// The sizes the person picks from under the canvas.
-    public static let scales: [(value: Double, label: String)] = [(1, "Chicos"), (1.3, "Medianos"), (1.6, "Grandes")]
-    public static let defaultScale = 1.3
-    public static let scaleRange = 0.5...2.5
-    /// How big nodes are drawn, set from the person's choice (`PlanningPrefs.nodeScale`). The gaps between layers and
-    /// between siblings stay the same, so larger nodes take more of a fitted canvas instead of zooming it as a whole.
-    public static var scale = defaultScale {
-        didSet { if !scaleRange.contains(scale) || !scale.isFinite { scale = defaultScale } }
+    /// The widths the person picks from under the canvas: wider nodes fit more of their titles.
+    public static let widths: [(value: Double, label: String)] = [(1, "Angostos"), (1.3, "Medianos"), (1.6, "Anchos"),
+                                                                  (2, "Muy anchos")]
+    public static let defaultWidth = 1.3
+    public static let widthRange = 0.5...3.0
+    /// How wide nodes are drawn, set from the person's choice (`PlanningPrefs.nodeWidth`). Only the width changes: the
+    /// height, the text and the gaps between nodes stay the same.
+    public static var widthScale = defaultWidth {
+        didSet { if !widthScale.isFinite || !widthRange.contains(widthScale) { widthScale = defaultWidth } }
     }
 
-    public static var stepSize: CanvasSize { scaled(baseStepSize) }
-    public static var finalSize: CanvasSize { scaled(baseFinalSize) }
+    public static var stepSize: CanvasSize { widened(baseStepSize) }
+    public static var finalSize: CanvasSize { widened(baseFinalSize) }
     /// The room arrows bend in between one layer and the next.
     public static let layerGap = 80.0
     /// From one layer's top to the next one's: a step and the room its arrows bend in.
@@ -26,8 +27,8 @@ public enum GoalNodeMetrics {
     /// From one step's left edge to its sibling's in the same layer.
     public static var siblingPitch: Double { stepSize.width + 32 }
 
-    private static func scaled(_ size: CanvasSize) -> CanvasSize {
-        CanvasSize(width: size.width * scale, height: size.height * scale)
+    private static func widened(_ size: CanvasSize) -> CanvasSize {
+        CanvasSize(width: size.width * widthScale, height: size.height)
     }
 }
 
