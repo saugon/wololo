@@ -239,6 +239,25 @@ test('a run whose PR is ready waits in review, works on the review, and is never
   expect(closed.waiting?.question).toBe('El PR #7 se cerró sin mergear: ¿lo doy por cancelado?')
 })
 
+test('back at work on an open PR, a background shell of any kind is work going on, not a stopped run', async () => {
+  const task = (id: string, kind: string, ts: number): [RunEvent['type'], Record<string, unknown>, number] => [
+    'task.started', { id, label: id, kind }, ts,
+  ]
+  const inReview: Array<[RunEvent['type'], Record<string, unknown>, number]> = [
+    ...started.map(ev => [ev.type, ev.data, ev.ts] as [RunEvent['type'], Record<string, unknown>, number]),
+    ['stage.entered', { stage: 'pr' }, 120],
+    ['pr.opened', { url: 'https://github.com/acme/shop/pull/7', number: 7, draft: false }, 130],
+    ['review.waiting', {}, 140],
+  ]
+  // Waiting on reviewers, a shell left running is no work.
+  expect(deriveStatus(rebuild('r1', events(...inReview, task('b1', 'other', 150))), IDLE)).toBe('in_review')
+  const rework: typeof inReview = [...inReview, ['stage.entered', { stage: 'implement', reason: 'conflicts with main' }, 150]]
+  expect(deriveStatus(rebuild('r1', events(...rework)), IDLE)).toBe('stalled')
+  expect(deriveStatus(rebuild('r1', events(...rework, task('b1', 'server', 160))), IDLE)).toBe('stalled')
+  expect(deriveStatus(rebuild('r1', events(...rework, task('b1', 'other', 160))), IDLE)).toBe('waiting_agents')
+  expect(deriveStatus(rebuild('r1', events(...rework, task('b1', 'tests', 160))), IDLE)).toBe('waiting_tests')
+})
+
 test('time while the machine slept is left out: a stretch counts only up to the last tick before the gap', async () => {
   // Ticking every second: all of it counts.
   expect(awakeUntil(1_000, 1_600, 1_599)).toBe(1_600)

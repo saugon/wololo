@@ -77,6 +77,7 @@ import {
   renamedBranch,
   hasPush,
   segments,
+  describesTests,
   isServerCommand,
   portOf,
   listeners,
@@ -2828,7 +2829,7 @@ async function closeTasks($: Engine) {
 }
 
 // What a background command is: CI, tests, an external agent, a server, or other work.
-function classifyTask(command: string): 'ci' | 'tests' | 'external' | 'server' | 'other' {
+function classifyTask(command: string, description = ''): 'ci' | 'tests' | 'external' | 'server' | 'other' {
   if (/\bgh\s+(pr\s+checks|run\s+watch)\b/.test(command)) return 'ci'
   if (/\bcodex\b/.test(command)) return 'external'
   const tests = config.tests
@@ -2842,7 +2843,8 @@ function classifyTask(command: string): 'ci' | 'tests' | 'external' | 'server' |
     return 'tests'
   }
   if (config.commands.start.some(s => s.cmd && command.includes(s.cmd.split(' ').slice(0, 2).join(' ')))) return 'server'
-  return isServerCommand(command) ? 'server' : 'other'
+  if (isServerCommand(command)) return 'server'
+  return describesTests(description) ? 'tests' : 'other'
 }
 
 function startTicking($: Engine) {
@@ -3107,7 +3109,7 @@ export const register: Register = (on, options) => {
           await emit($, 'task.started', {
             id: taskId,
             label: e.description ?? e.command.slice(0, 60),
-            kind: classifyTask(e.command),
+            kind: classifyTask(e.command, e.description),
             ...(portOf(e.command) !== null ? { port: portOf(e.command) } : {}),
             ...(e.agentId ? { agent: e.agentId } : {}),
           })

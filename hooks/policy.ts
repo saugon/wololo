@@ -179,6 +179,11 @@ export function isServerCommand(command: string): boolean {
   return segments(command).some(part => !TEST_WORDS.test(part) && (SERVER_COMMANDS.some(re => re.test(part)) || portOf(part) !== null))
 }
 
+// Whether what the session says a background command does is running tests: their command is often a script that names none.
+export function describesTests(description: string): boolean {
+  return /\b(?:tests|suite|e2e)\b|\b(?:re)?run\b.*\btest\b/i.test(description)
+}
+
 // The port a background command serves on, when it says so: PORT=4060 (or BACKEND_PORT=4060), --port 4060 or -p 4060.
 export function portOf(command: string): number | null {
   const found =

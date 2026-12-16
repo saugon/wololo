@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { touchedPattern } from '../hooks/config'
-import { commandRules, githubWriteDenial, hasPush, isAllowedBash, isAllowedPath, isReadInside, isServerCommand, listeners, pushDenial, renamedBranch, workingDirs } from '../hooks/policy'
+import { commandRules, describesTests, githubWriteDenial, hasPush, isAllowedBash, isAllowedPath, isReadInside, isServerCommand, listeners, pushDenial, renamedBranch, workingDirs } from '../hooks/policy'
 
 const ctx = { branch: 'wololo/4312-pagos', workdir: '/w/vertex.wololo/r1', runDir: '/h/.claude/wololo/runs/r1', commands: ['make test', 'INST=1 make backend.run'], patterns: [touchedPattern('mix test {files}')] }
 
@@ -165,4 +165,10 @@ test('the ports listening are read with the process that holds them, and each pr
   const dirs = workingDirs(['p24185', 'fcwd', 'n/w/frontend/apps/storefront-example', 'p813', 'fcwd', 'n/'].join('\n'))
   expect(dirs.get(24185)).toBe('/w/frontend/apps/storefront-example')
   expect(dirs.get(813)).toBe('/')
+})
+
+test('a script is tests when the session describes it so', async () => {
+  for (const text of ['Install deps and run every touched test on the merge', 'Rerun database reset and backend tests after lint and e2e', 'Correr los tests de backend'])
+    expect([text, describesTests(text)]).toEqual([text, true])
+  for (const text of ['Install dependencies', 'Reset the test database', 'Build the app', '']) expect([text, describesTests(text)]).toEqual([text, false])
 })

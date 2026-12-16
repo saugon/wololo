@@ -966,9 +966,9 @@ export function orphanedTasks(run: Run, nowSeconds: number): TaskEntry[] {
 }
 
 // The live tasks that are work going on: a server stays up on its own, and is no work; while the PR waits on its reviewers, only CI
-// and tests are, since the rest is what was left running.
+// and tests are, since the rest is what was left running. Back at work on the PR (rework), any of them is.
 export function busyTasks(run: Run): TaskEntry[] {
-  return liveTasks(run).filter(t => t.kind !== 'server' && (!run.pr_review || t.kind === 'ci' || t.kind === 'tests'))
+  return liveTasks(run).filter(t => t.kind !== 'server' && (!run.pr_review || !!run.rework || t.kind === 'ci' || t.kind === 'tests'))
 }
 
 export function deriveStatus(run: Run, live: Live): Status {
