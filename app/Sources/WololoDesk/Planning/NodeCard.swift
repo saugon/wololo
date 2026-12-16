@@ -1,7 +1,7 @@
 import SwiftUI
 import WololoKit
 
-/// A step on the canvas, at its canvas size (`GoalNodeMetrics.stepSize`) times `scale`: the status in small caps with
+/// A step on the canvas, at its size at scale 1 (`GoalNodeMetrics.baseStepSize`) times `scale`: the status in small caps with
 /// its mark, the title and the mono meta line. A blocked step is dashed and dimmer, so what can start stands out.
 /// The canvas draws it at its largest zoom and scales it down, since a view scaled up is a stretched picture of itself
 /// and blurs, while one scaled down stays sharp.
@@ -46,7 +46,7 @@ struct NodeCard: View {
         .truncationMode(.tail)
         .padding(.horizontal, 12 * k)
         .padding(.vertical, 10 * k)
-        .frame(width: GoalNodeMetrics.stepSize.width * k, height: GoalNodeMetrics.stepSize.height * k, alignment: .topLeading)
+        .frame(width: GoalNodeMetrics.baseStepSize.width * k, height: GoalNodeMetrics.baseStepSize.height * k, alignment: .topLeading)
         .background(isBlocked ? theme.ground : theme.surface, in: shape)
         .overlay {
             shape.strokeBorder(isBlocked ? color.opacity(0.4) : theme.border,
@@ -64,7 +64,7 @@ struct NodeCard: View {
     }
 }
 
-/// The goal itself, drawn last as a pill (`GoalNodeMetrics.finalSize`): "Objetivo" over its title. It takes the done
+/// The goal itself, drawn last as a pill (`GoalNodeMetrics.baseFinalSize` times `scale`): "Objetivo" over its title. It takes the done
 /// color once everything that reaches it is done.
 struct FinalNodeCard: View {
     let title: String
@@ -78,7 +78,7 @@ struct FinalNodeCard: View {
 
     var body: some View {
         let k = scale
-        let pill = RoundedRectangle(cornerRadius: GoalNodeMetrics.finalSize.height / 2 * k, style: .circular)
+        let pill = RoundedRectangle(cornerRadius: GoalNodeMetrics.baseFinalSize.height / 2 * k, style: .circular)
         VStack(spacing: 5 * k) {
             Text("OBJETIVO")
                 .font(theme.font(.body, size: 10 * k, weight: .bold))
@@ -93,12 +93,12 @@ struct FinalNodeCard: View {
         }
         .padding(.horizontal, 14 * k)
         .padding(.vertical, 10 * k)
-        .frame(width: GoalNodeMetrics.finalSize.width * k, height: GoalNodeMetrics.finalSize.height * k)
+        .frame(width: GoalNodeMetrics.baseFinalSize.width * k, height: GoalNodeMetrics.baseFinalSize.height * k)
         .background(theme.surfaceHover, in: pill)
         .overlay { pill.strokeBorder(isDone ? theme.style(.done).color : theme.borderHover, lineWidth: 1 * k) }
         .overlay {
             if isSelected || isDropTarget {
-                RoundedRectangle(cornerRadius: (GoalNodeMetrics.finalSize.height / 2 + 2) * k, style: .circular)
+                RoundedRectangle(cornerRadius: (GoalNodeMetrics.baseFinalSize.height / 2 + 2) * k, style: .circular)
                     .strokeBorder(theme.focus, lineWidth: 2 * k)
                     .padding(-2 * k)
             }

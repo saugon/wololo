@@ -75,7 +75,8 @@ struct GoalCanvas: View {
                 }
                 // Below the canvas, not over it, so the canvas's AppKit input view can never take their clicks.
                 HStack(spacing: 20) {
-                    CanvasControls(zoom: viewport.zoom, zoomBy: zoomFromCenter, fit: fit)
+                    CanvasControls(zoom: viewport.zoom, zoomBy: zoomFromCenter, fit: fit,
+                                   nodeScale: state.nodeScale, setNodeScale: { state.nodeScale = $0 })
                     CanvasHint()
                     Spacer(minLength: 0)
                 }
@@ -155,25 +156,27 @@ struct GoalCanvas: View {
     private func nodes(_ goal: Goal, status: GoalStatus, repo: String?) -> some View {
         let target = dropTarget(goal)
         // Drawn at the largest zoom and scaled down to the current one: scaling a view up blurs it, down keeps it sharp.
-        let k = Viewport.maxZoom
+        // The cards take the node size too, so they draw at the size `GoalNodeMetrics` lays them out at.
+        let k = Viewport.maxZoom * state.nodeScale
+        let p = Viewport.maxZoom
         return ZStack(alignment: .topLeading) {
             ForEach(goal.nodes) { node in
                 let nodeStatus = status.status(of: node.id)
                 NodeCard(node: node, status: nodeStatus, meta: nodeStatus?.metaLine(defaultRepo: repo) ?? "sin issue",
                          isSelected: state.selectedNodeID == node.id, isDropTarget: target == node.id, scale: k)
-                    .offset(x: node.position.x * k, y: node.position.y * k)
+                    .offset(x: node.position.x * p, y: node.position.y * p)
             }
             FinalNodeCard(title: goal.title, isDone: status.status(of: Goal.finalID)?.state.isDone == true,
                           isSelected: state.selectedNodeID == Goal.finalID, isDropTarget: target == Goal.finalID, scale: k)
-                .offset(x: goal.finalPosition.x * k, y: goal.finalPosition.y * k)
+                .offset(x: goal.finalPosition.x * p, y: goal.finalPosition.y * p)
         }
-        .scaleEffect(viewport.zoom / k, anchor: .topLeading)
+        .scaleEffect(viewport.zoom / p, anchor: .topLeading)
         .offset(x: viewport.offset.x, y: viewport.offset.y)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .allowsHitTesting(false)
     }
 
-    /// The dot on the selected step's right edge that arrows are dragged out of. The final node has none: nothing can
+    /// The dot on the selected step's bottom edge that arrows are dragged out of. The final node has none: nothing can
     /// depend on the goal.
     @ViewBuilder
     private func handle(_ goal: Goal) -> some View {

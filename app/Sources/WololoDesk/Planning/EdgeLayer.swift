@@ -27,9 +27,9 @@ struct EdgeLayer: View {
                 draw(points, color: color, width: isSelected ? 2.5 : 1.75, dash: dash, in: &context)
             }
             if let pending {
-                let dx = max(40 * viewport.zoom, abs(pending.to.x - pending.from.x) / 2)
-                let points = [pending.from, CGPoint(x: pending.from.x + dx, y: pending.from.y),
-                              CGPoint(x: pending.to.x - dx, y: pending.to.y), pending.to]
+                let dy = max(40 * viewport.zoom, abs(pending.to.y - pending.from.y) / 2)
+                let points = [pending.from, CGPoint(x: pending.from.x, y: pending.from.y + dy),
+                              CGPoint(x: pending.to.x, y: pending.to.y - dy), pending.to]
                 draw(points, color: theme.focus, width: 1.75, dash: [], in: &context)
             }
         }

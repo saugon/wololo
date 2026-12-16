@@ -3,11 +3,30 @@ import Foundation
 /// The sizes nodes are drawn at. They live here, not in the view, because layout, hit-testing and the free
 /// spot all need them and must agree with what is drawn.
 public enum GoalNodeMetrics {
-    public static let stepSize = CanvasSize(width: 168, height: 72)
+    /// A step at scale 1; the canvas draws it at `scale` times this, its text included.
+    public static let baseStepSize = CanvasSize(width: 168, height: 72)
     /// The final node is a pill, narrower and taller than a step so it reads as the goal, not one more task.
-    public static let finalSize = CanvasSize(width: 128, height: 84)
-    public static let columnPitch = 216.0
-    public static let rowPitch = 170.0
+    public static let baseFinalSize = CanvasSize(width: 128, height: 84)
+    /// The sizes the person picks from under the canvas.
+    public static let scales: [(value: Double, label: String)] = [(1, "Chicos"), (1.3, "Medianos"), (1.6, "Grandes")]
+    public static let defaultScale = 1.3
+    public static let scaleRange = 0.5...2.5
+    /// How big nodes are drawn, set from the person's choice (`PlanningPrefs.nodeScale`). The gaps between layers and
+    /// between siblings stay the same, so larger nodes take more of a fitted canvas instead of zooming it as a whole.
+    public static var scale = defaultScale {
+        didSet { if !scaleRange.contains(scale) || !scale.isFinite { scale = defaultScale } }
+    }
+
+    public static var stepSize: CanvasSize { scaled(baseStepSize) }
+    public static var finalSize: CanvasSize { scaled(baseFinalSize) }
+    /// From one layer's top to the next one's, top to bottom: a step and the room its arrows bend in.
+    public static var layerPitch: Double { stepSize.height + 80 }
+    /// From one step's left edge to its sibling's in the same layer.
+    public static var siblingPitch: Double { stepSize.width + 32 }
+
+    private static func scaled(_ size: CanvasSize) -> CanvasSize {
+        CanvasSize(width: size.width * scale, height: size.height * scale)
+    }
 }
 
 /// Canvas geometry of a goal: where its nodes go when sorted, the space they take and what lies under a point.
@@ -21,9 +40,9 @@ extension Goal {
         position(of: id).map { CanvasRect(origin: $0, size: Self.size(of: id)) }
     }
 
-    /// Where the connect handle sits: the middle of the node's right edge, where arrows leave from.
+    /// Where the connect handle sits: the middle of the node's bottom edge, where arrows leave from.
     public func handlePoint(of id: String) -> CanvasPoint? {
-        rect(of: id).map { CanvasPoint(x: $0.maxX, y: $0.midY) }
+        rect(of: id).map { CanvasPoint(x: $0.midX, y: $0.maxY) }
     }
 
     /// The rectangle every node fits in, the final node included, so "Ajustar" never leaves the goal out.
@@ -35,37 +54,38 @@ extension Goal {
 
     /// The positions "Ordenar" gives every node, keyed by id (the final node under `Goal.finalID`).
     ///
-    /// A step's column is the length of the longest path reaching it from a step nothing depends on, so every
-    /// arrow points rightwards; the final node takes the column after the last step. Within a column steps
-    /// keep their current top-to-bottom order (ties by creation order), so sorting twice changes nothing and
-    /// a person's rough arrangement survives. Columns are centered on the tallest one, and so is the final node.
-    public func layeredLayout(origin: CanvasPoint = .zero, columnPitch: Double = GoalNodeMetrics.columnPitch,
-                              rowPitch: Double = GoalNodeMetrics.rowPitch) -> [String: CanvasPoint] {
-        let columns = stepColumns()
-        let columnCount = (columns.values.max() ?? -1) + 1
-        var byColumn = Array(repeating: [Int](), count: columnCount)
+    /// The hierarchy reads top to bottom. A step's layer is the length of the longest path reaching it from a step
+    /// nothing depends on, so every arrow points down; the final node takes the layer under the last step. Within a
+    /// layer steps keep their current left-to-right order (then top to bottom, then creation order), so sorting twice
+    /// changes nothing and a person's rough arrangement survives. Layers are centered on the widest one, and so is the
+    /// final node.
+    public func layeredLayout(origin: CanvasPoint = .zero, layerPitch: Double = GoalNodeMetrics.layerPitch,
+                              siblingPitch: Double = GoalNodeMetrics.siblingPitch) -> [String: CanvasPoint] {
+        let layers = stepLayers()
+        let layerCount = (layers.values.max() ?? -1) + 1
+        var byLayer = Array(repeating: [Int](), count: layerCount)
         for (index, node) in nodes.enumerated() {
-            byColumn[columns[node.id] ?? 0].append(index)
+            byLayer[layers[node.id] ?? 0].append(index)
         }
-        let tallest = byColumn.map(\.count).max() ?? 0
-        let stepHeight = GoalNodeMetrics.stepSize.height
-        let centerY = origin.y + (tallest > 0 ? (Double(tallest - 1) * rowPitch + stepHeight) / 2
-                                              : GoalNodeMetrics.finalSize.height / 2)
+        let widest = byLayer.map(\.count).max() ?? 0
+        let stepWidth = GoalNodeMetrics.stepSize.width
+        let finalWidth = GoalNodeMetrics.finalSize.width
+        let centerX = origin.x + (widest > 0 ? (Double(widest - 1) * siblingPitch + stepWidth) / 2 : finalWidth / 2)
 
         var positions: [String: CanvasPoint] = [:]
-        for (column, members) in byColumn.enumerated() {
+        for (layer, members) in byLayer.enumerated() {
             let ordered = members.sorted { a, b in
-                let ya = nodes[a].position.y, yb = nodes[b].position.y
-                return ya != yb ? ya < yb : a < b
+                let pa = nodes[a].position, pb = nodes[b].position
+                if pa.x != pb.x { return pa.x < pb.x }
+                return pa.y != pb.y ? pa.y < pb.y : a < b
             }
-            let top = centerY - (Double(ordered.count - 1) * rowPitch + stepHeight) / 2
-            let x = origin.x + Double(column) * columnPitch
-            for (row, index) in ordered.enumerated() {
-                positions[nodes[index].id] = CanvasPoint(x: x, y: top + Double(row) * rowPitch)
+            let left = centerX - (Double(ordered.count - 1) * siblingPitch + stepWidth) / 2
+            let y = origin.y + Double(layer) * layerPitch
+            for (slot, index) in ordered.enumerated() {
+                positions[nodes[index].id] = CanvasPoint(x: left + Double(slot) * siblingPitch, y: y)
             }
         }
-        positions[Self.finalID] = CanvasPoint(x: origin.x + Double(columnCount) * columnPitch,
-                                              y: centerY - GoalNodeMetrics.finalSize.height / 2)
+        positions[Self.finalID] = CanvasPoint(x: centerX - finalWidth / 2, y: origin.y + Double(layerCount) * layerPitch)
         return positions
     }
 
@@ -77,7 +97,7 @@ extension Goal {
     }
 
     /// Where "+ Nodo" drops a new step: the first spot, scanning the visible part of the canvas row by row,
-    /// where a step fits without touching any node. When the view is full it goes right of everything, so it
+    /// where a step fits without touching any node. When the view is full it goes under everything, so it
     /// still never covers a node.
     public func freeSpot(visible: CanvasRect) -> CanvasPoint {
         let size = GoalNodeMetrics.stepSize
@@ -98,7 +118,7 @@ extension Goal {
             y += step
         }
         let all = bounds()
-        return CanvasPoint(x: all.maxX + GoalNodeMetrics.columnPitch - GoalNodeMetrics.stepSize.width, y: all.minY)
+        return CanvasPoint(x: all.minX, y: all.maxY + GoalNodeMetrics.layerPitch - GoalNodeMetrics.stepSize.height)
     }
 
     /// The node under `point`. The final node is drawn last, over the steps, and steps later in `nodes` over
@@ -122,9 +142,9 @@ extension Goal {
         return best?.edge
     }
 
-    /// Longest-path depth of every step, ignoring arrows into the final node. The graph is acyclic (`connect`
+    /// Longest-path depth (the layer) of every step, ignoring arrows into the final node. The graph is acyclic (`connect`
     /// refuses loops, and so does decoding), so the memoized walk terminates.
-    private func stepColumns() -> [String: Int] {
+    private func stepLayers() -> [String: Int] {
         var columns: [String: Int] = [:]
         var visiting = Set<String>()
         func column(of id: String) -> Int {

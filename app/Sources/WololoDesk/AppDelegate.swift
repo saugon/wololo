@@ -36,6 +36,13 @@ final class AppState {
     var gridColumns = 0 {
         didSet { if gridColumns != oldValue { planningPrefs.gridColumns = gridColumns } }
     }
+    /// How big the planning canvas draws its nodes; layout and hit-testing read it from `GoalNodeMetrics.scale`.
+    var nodeScale = GoalNodeMetrics.defaultScale {
+        didSet {
+            GoalNodeMetrics.scale = nodeScale
+            if nodeScale != oldValue { planningPrefs.nodeScale = nodeScale }
+        }
+    }
     /// The run whose detail the window shows instead of the board. Another run opens on its timeline.
     var selectedRunID: String? {
         didSet {
@@ -107,6 +114,7 @@ final class AppState {
             tab = planningPrefs.tab
             boardMode = planningPrefs.boardMode
             gridColumns = planningPrefs.gridColumns
+            nodeScale = planningPrefs.nodeScale
             selectedProjectID = planningPrefs.selectedProjectID
             selectedGoalID = planningPrefs.selectedGoalID
         }

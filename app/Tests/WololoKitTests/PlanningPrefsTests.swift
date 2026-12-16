@@ -25,6 +25,17 @@ final class PlanningPrefsTests: XCTestCase {
         XCTAssertNil(prefs.viewport(forGoal: "g1"))
     }
 
+    func testNodeSizeIsRememberedAndAnythingOutOfRangeIsTheDefault() throws {
+        let prefs = PlanningPrefs(defaults: defaults, persists: true)
+        XCTAssertEqual(prefs.nodeScale, GoalNodeMetrics.defaultScale)
+        prefs.nodeScale = 1.6
+        XCTAssertEqual(PlanningPrefs(defaults: try XCTUnwrap(UserDefaults(suiteName: suiteName)), persists: true).nodeScale, 1.6)
+        defaults.set(40.0, forKey: PlanningPrefs.Key.nodeScale)
+        XCTAssertEqual(prefs.nodeScale, GoalNodeMetrics.defaultScale)
+        PlanningPrefs(defaults: defaults, persists: false).nodeScale = 1
+        XCTAssertEqual(prefs.nodeScale, GoalNodeMetrics.defaultScale)
+    }
+
     /// Scenario 13: the tab, the goal and its viewport come back on the next launch.
     func testRemembersTabSelectionAndViewport() throws {
         let prefs = PlanningPrefs(defaults: defaults, persists: true)

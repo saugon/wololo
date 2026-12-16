@@ -16,6 +16,7 @@ public struct PlanningPrefs {
         public static let gridColumns = "board.gridColumns"
         public static let projectID = "planning.selectedProjectID"
         public static let goalID = "planning.selectedGoalID"
+        public static let nodeScale = "planning.nodeScale"
         /// A dictionary from goal id to the JSON of its `Viewport`.
         public static let viewports = "planning.viewports"
     }
@@ -57,6 +58,18 @@ public struct PlanningPrefs {
     }
 
     public static let maxGridColumns = 6
+
+    /// How big the canvas draws nodes (`GoalNodeMetrics.scale`); the default unless a size in range was saved.
+    public var nodeScale: Double {
+        get {
+            let value = defaults.object(forKey: Key.nodeScale) as? Double ?? GoalNodeMetrics.defaultScale
+            return GoalNodeMetrics.scaleRange.contains(value) ? value : GoalNodeMetrics.defaultScale
+        }
+        nonmutating set {
+            guard persists else { return }
+            defaults.set(newValue, forKey: Key.nodeScale)
+        }
+    }
 
     public var selectedProjectID: String? {
         get { string(Key.projectID) }

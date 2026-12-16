@@ -183,15 +183,15 @@ public struct EdgeCurve: Equatable, Sendable {
     }
 }
 
-/// The curve of an arrow from the right-middle of `source` to the left-middle of `target`. Horizontal
-/// tangents make arrows read left to right like the layered layout; the minimum pull of 40 keeps an arrow to
-/// a node right above or behind its source from collapsing into a kink.
+/// The curve of an arrow from the bottom-middle of `source` to the top-middle of `target`. Vertical tangents make
+/// arrows read top to bottom like the layered layout; the minimum pull of 40 keeps an arrow to a node beside or above
+/// its source from collapsing into a kink.
 public func edgeCurve(from source: CanvasRect, to target: CanvasRect) -> EdgeCurve {
-    let start = CanvasPoint(x: source.maxX, y: source.midY)
-    let end = CanvasPoint(x: target.minX, y: target.midY)
-    let dx = max(40, abs(end.x - start.x) / 2)
-    return EdgeCurve(start: start, control1: CanvasPoint(x: start.x + dx, y: start.y),
-                     control2: CanvasPoint(x: end.x - dx, y: end.y), end: end)
+    let start = CanvasPoint(x: source.midX, y: source.maxY)
+    let end = CanvasPoint(x: target.midX, y: target.minY)
+    let dy = max(40, abs(end.y - start.y) / 2)
+    return EdgeCurve(start: start, control1: CanvasPoint(x: start.x, y: start.y + dy),
+                     control2: CanvasPoint(x: end.x, y: end.y - dy), end: end)
 }
 
 /// The distance from `point` to `curve`, approximated by `segments` straight pieces. An exact answer means
