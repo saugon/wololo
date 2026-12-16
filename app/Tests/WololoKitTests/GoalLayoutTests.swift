@@ -33,20 +33,20 @@ final class GoalLayoutTests: XCTestCase {
 
     // MARK: - Layered layout
 
-    func testMockupLaysOutInLayersTopToBottomWithTheFinalNodeLast() throws {
+    func testMockupLaysOutWithTheGoalOnTopAndWhatLeadsToItBelow() throws {
         let layout = mockup.layeredLayout()
         let y = { (id: String) in try XCTUnwrap(layout[id]).y }
 
-        XCTAssertEqual(try y("A"), 0)
-        XCTAssertEqual(try y("D"), try y("A"))
-        XCTAssertEqual(try y("F"), try y("A"))
-        XCTAssertEqual(try y("B"), 152)
+        XCTAssertEqual(try y(Goal.finalID), 0)
+        XCTAssertEqual(try y("C"), 84 + 80)
+        XCTAssertEqual(try y("B"), 164 + 152)
         XCTAssertEqual(try y("E"), try y("B"))
         XCTAssertEqual(try y("G"), try y("B"))
-        XCTAssertEqual(try y("C"), 304)
-        XCTAssertEqual(try y(Goal.finalID), 456)
+        XCTAssertEqual(try y("A"), 316 + 152)
+        XCTAssertEqual(try y("D"), try y("A"))
+        XCTAssertEqual(try y("F"), try y("A"))
         for id in ["A", "B", "C", "D", "E", "F", "G"] {
-            XCTAssertLessThan(try y(id), try y(Goal.finalID))
+            XCTAssertGreaterThan(try y(id), try y(Goal.finalID))
         }
         XCTAssertEqual(layout.count, 8)
     }
@@ -65,7 +65,7 @@ final class GoalLayoutTests: XCTestCase {
         GoalNodeMetrics.scale = 1.5
         let layout = mockup.layeredLayout()
         XCTAssertEqual(GoalNodeMetrics.stepSize, CanvasSize(width: 252, height: 108))
-        XCTAssertEqual(try XCTUnwrap(layout["B"]).y - XCTUnwrap(layout["A"]).y, 108 + 80)
+        XCTAssertEqual(try XCTUnwrap(layout["A"]).y - XCTUnwrap(layout["B"]).y, 108 + 80)
         XCTAssertEqual(try XCTUnwrap(layout["D"]).x - XCTUnwrap(layout["A"]).x, 252 + 32)
         GoalNodeMetrics.scale = 9
         XCTAssertEqual(GoalNodeMetrics.scale, GoalNodeMetrics.defaultScale)
@@ -221,12 +221,12 @@ final class GoalLayoutTests: XCTestCase {
 
     // MARK: - Arrows and hit-testing
 
-    func testEdgeCurveLeavesBottomMiddleAndEntersTopMiddle() {
-        let source = CanvasRect(x: 0, y: 0, width: 168, height: 72)
-        let target = CanvasRect(x: 216, y: 170, width: 168, height: 72)
+    func testEdgeCurveLeavesTopMiddleAndEntersBottomMiddle() {
+        let source = CanvasRect(x: 0, y: 170, width: 168, height: 72)
+        let target = CanvasRect(x: 216, y: 0, width: 168, height: 72)
         let curve = edgeCurve(from: source, to: target)
-        XCTAssertEqual(curve.start, CanvasPoint(x: 84, y: 72))
-        XCTAssertEqual(curve.end, CanvasPoint(x: 300, y: 170))
+        XCTAssertEqual(curve.start, CanvasPoint(x: 84, y: 170))
+        XCTAssertEqual(curve.end, CanvasPoint(x: 300, y: 72))
         XCTAssertEqual(curve.control1, CanvasPoint(x: 84, y: 121))
         XCTAssertEqual(curve.control2, CanvasPoint(x: 300, y: 121))
         XCTAssertEqual(distance(from: curve.point(at: 0.5), toCurve: curve), 0, accuracy: 0.5)
@@ -234,8 +234,8 @@ final class GoalLayoutTests: XCTestCase {
 
     func testHitEdgeFindsTheArrowWithinTolerance() {
         var goal = goal(["a", "b"], edges: [("a", "b")])
-        goal.move("a", to: CanvasPoint(x: 0, y: 0))
-        goal.move("b", to: CanvasPoint(x: 0, y: 400))
+        goal.move("a", to: CanvasPoint(x: 0, y: 400))
+        goal.move("b", to: CanvasPoint(x: 0, y: 0))
         goal.move(Goal.finalID, to: CanvasPoint(x: 600, y: 0))
         let onArrow = CanvasPoint(x: 84, y: 236)
         XCTAssertEqual(goal.hitEdge(at: onArrow, tolerance: 6), GoalEdge(from: "a", to: "b"))
@@ -252,7 +252,7 @@ final class GoalLayoutTests: XCTestCase {
         XCTAssertEqual(goal.hitNode(at: CanvasPoint(x: 150, y: 10)), "b")
         XCTAssertEqual(goal.hitNode(at: CanvasPoint(x: 560, y: 80)), Goal.finalID)
         XCTAssertNil(goal.hitNode(at: CanvasPoint(x: 300, y: 10)))
-        XCTAssertEqual(goal.handlePoint(of: "a"), CanvasPoint(x: 84, y: 72))
+        XCTAssertEqual(goal.handlePoint(of: "a"), CanvasPoint(x: 84, y: 0))
         XCTAssertNil(goal.rect(of: "missing"))
     }
 
@@ -276,14 +276,14 @@ final class GoalLayoutTests: XCTestCase {
         goal.move(Goal.finalID, to: CanvasPoint(x: 400, y: 100))
         let curve = edgeCurve(from: try XCTUnwrap(goal.rect(of: "a")), to: try XCTUnwrap(goal.rect(of: Goal.finalID)))
         XCTAssertEqual(goal.hitEdge(at: curve.point(at: 0.5), tolerance: 6), GoalEdge(from: "a", to: Goal.finalID))
-        XCTAssertNil(goal.hitEdge(at: CanvasPoint(x: 284, y: 300), tolerance: 6))
+        XCTAssertNil(goal.hitEdge(at: CanvasPoint(x: 284, y: 600), tolerance: 6))
     }
 
     func testHitEdgePicksTheNearestOfTwoCloseArrows() throws {
         var goal = goal(["a", "b", "c"], edges: [("a", "c"), ("b", "c")])
-        goal.move("a", to: CanvasPoint(x: 0, y: 0))
-        goal.move("b", to: CanvasPoint(x: 20, y: 0))
-        goal.move("c", to: CanvasPoint(x: 10, y: 400))
+        goal.move("a", to: CanvasPoint(x: 0, y: 400))
+        goal.move("b", to: CanvasPoint(x: 20, y: 400))
+        goal.move("c", to: CanvasPoint(x: 10, y: 0))
         goal.move(Goal.finalID, to: CanvasPoint(x: 600, y: 0))
         let left = edgeCurve(from: try XCTUnwrap(goal.rect(of: "a")), to: try XCTUnwrap(goal.rect(of: "c")))
         let right = edgeCurve(from: try XCTUnwrap(goal.rect(of: "b")), to: try XCTUnwrap(goal.rect(of: "c")))

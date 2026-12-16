@@ -28,8 +28,8 @@ struct EdgeLayer: View {
             }
             if let pending {
                 let dy = max(40 * viewport.zoom, abs(pending.to.y - pending.from.y) / 2)
-                let points = [pending.from, CGPoint(x: pending.from.x, y: pending.from.y + dy),
-                              CGPoint(x: pending.to.x, y: pending.to.y - dy), pending.to]
+                let points = [pending.from, CGPoint(x: pending.from.x, y: pending.from.y - dy),
+                              CGPoint(x: pending.to.x, y: pending.to.y + dy), pending.to]
                 draw(points, color: theme.focus, width: 1.75, dash: [], in: &context)
             }
         }

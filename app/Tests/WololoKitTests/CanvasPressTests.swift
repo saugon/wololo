@@ -12,11 +12,11 @@ final class CanvasPressTests: XCTestCase {
         super.tearDown()
     }
 
-    /// A at (0, 0) and B at (0, 400), with the arrow A → B straight down and the final node off to the right.
+    /// A at (0, 400) and B at (0, 0), with the arrow A → B straight up and the final node off to the right.
     private var goal: Goal {
         var goal = Goal(id: "g", projectID: "acme__shop", title: "Ecommerce terminado", updatedAt: 0)
-        goal.addNode(GoalNode(id: "A", title: "A", position: CanvasPoint(x: 0, y: 0)))
-        goal.addNode(GoalNode(id: "B", title: "B", position: CanvasPoint(x: 0, y: 400)))
+        goal.addNode(GoalNode(id: "A", title: "A", position: CanvasPoint(x: 0, y: 400)))
+        goal.addNode(GoalNode(id: "B", title: "B", position: CanvasPoint(x: 0, y: 0)))
         goal.finalPosition = CanvasPoint(x: 400, y: 0)
         XCTAssertEqual(goal.connect(from: "A", to: "B"), .ok)
         return goal
@@ -26,7 +26,7 @@ final class CanvasPressTests: XCTestCase {
 
     func testHandleBeatsNode() throws {
         let handle = try XCTUnwrap(goal.handlePoint(of: "A"))
-        let inside = CanvasPoint(x: handle.x, y: handle.y - 3)
+        let inside = CanvasPoint(x: handle.x, y: handle.y + 3)
         XCTAssertEqual(CanvasPress.target(goal: goal, viewport: viewport, selectedNodeID: "A", point: inside),
                        .handle(nodeID: "A"))
         XCTAssertEqual(CanvasPress.target(goal: goal, viewport: viewport, selectedNodeID: nil, point: inside), .node("A"))
@@ -36,7 +36,7 @@ final class CanvasPressTests: XCTestCase {
         let zoomed = Viewport(offset: CanvasPoint(x: 50, y: 20), zoom: 2)
         let handle = zoomed.toScreen(try XCTUnwrap(goal.handlePoint(of: "A")))
         XCTAssertEqual(CanvasPress.target(goal: goal, viewport: zoomed, selectedNodeID: "A",
-                                          point: CanvasPoint(x: handle.x, y: handle.y + 8)), .handle(nodeID: "A"))
+                                          point: CanvasPoint(x: handle.x, y: handle.y - 8)), .handle(nodeID: "A"))
     }
 
     func testNodeBeatsEdge() throws {
@@ -60,9 +60,9 @@ final class CanvasPressTests: XCTestCase {
     func testFinalNodeHasNoHandle() throws {
         let handle = try XCTUnwrap(goal.handlePoint(of: Goal.finalID))
         XCTAssertEqual(CanvasPress.target(goal: goal, viewport: viewport, selectedNodeID: Goal.finalID,
-                                          point: CanvasPoint(x: handle.x, y: handle.y - 2)), .node(Goal.finalID))
+                                          point: CanvasPoint(x: handle.x, y: handle.y + 2)), .node(Goal.finalID))
         XCTAssertEqual(CanvasPress.target(goal: goal, viewport: viewport, selectedNodeID: Goal.finalID,
-                                          point: CanvasPoint(x: handle.x, y: handle.y + 2)), .background)
+                                          point: CanvasPoint(x: handle.x, y: handle.y - 2)), .background)
     }
 
     func testDropOnEmptySpaceIsNil() {
@@ -73,16 +73,16 @@ final class CanvasPressTests: XCTestCase {
 
     func testDropTargetFollowsTheZoomAndOffset() {
         let zoomed = Viewport(offset: CanvasPoint(x: 50, y: 20), zoom: 2)
-        // B spans x 0…168, y 400…472 on the canvas: x 50…386, y 820…964 on screen.
-        XCTAssertEqual(CanvasPress.dropTarget(goal: goal, point: CanvasPoint(x: 100, y: 850), viewport: zoomed), "B")
-        XCTAssertNil(CanvasPress.dropTarget(goal: goal, point: CanvasPoint(x: 100, y: 810), viewport: zoomed))
-        XCTAssertNil(CanvasPress.dropTarget(goal: goal, point: CanvasPoint(x: 100, y: 430), viewport: zoomed))
-        XCTAssertEqual(CanvasPress.dropResult(goal: goal, from: "B", point: CanvasPoint(x: 100, y: 80),
+        // B spans x 0…168, y 0…72 on the canvas: x 50…386, y 20…164 on screen.
+        XCTAssertEqual(CanvasPress.dropTarget(goal: goal, point: CanvasPoint(x: 100, y: 80), viewport: zoomed), "B")
+        XCTAssertNil(CanvasPress.dropTarget(goal: goal, point: CanvasPoint(x: 100, y: 170), viewport: zoomed))
+        XCTAssertNil(CanvasPress.dropTarget(goal: goal, point: CanvasPoint(x: 40, y: 80), viewport: zoomed))
+        XCTAssertEqual(CanvasPress.dropResult(goal: goal, from: "B", point: CanvasPoint(x: 100, y: 850),
                                               viewport: zoomed), .cycle)
     }
 
     func testEdgeToleranceIsInScreenPointsAtEveryZoom() {
-        // Along x = 84 the arrow A → B runs straight down, so a point straight to its right is that far from it.
+        // Along x = 84 the arrow A → B runs straight up, so a point straight to its right is that far from it.
         for zoom in [0.5, 2.0] {
             let viewport = Viewport(offset: CanvasPoint(x: 30, y: 10), zoom: zoom)
             let onArrow = viewport.toScreen(CanvasPoint(x: 84, y: 236))
@@ -96,8 +96,8 @@ final class CanvasPressTests: XCTestCase {
     }
 
     func testDropResults() {
-        let onB = CanvasPoint(x: 50, y: 430)
-        let onA = CanvasPoint(x: 50, y: 30)
+        let onB = CanvasPoint(x: 50, y: 30)
+        let onA = CanvasPoint(x: 50, y: 430)
         let onFinal = CanvasPoint(x: 440, y: 40)
         XCTAssertEqual(CanvasPress.dropTarget(goal: goal, point: onB, viewport: viewport), "B")
         XCTAssertEqual(CanvasPress.dropResult(goal: goal, from: "B", point: onA, viewport: viewport), .cycle)

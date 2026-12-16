@@ -19,8 +19,10 @@ public enum GoalNodeMetrics {
 
     public static var stepSize: CanvasSize { scaled(baseStepSize) }
     public static var finalSize: CanvasSize { scaled(baseFinalSize) }
-    /// From one layer's top to the next one's, top to bottom: a step and the room its arrows bend in.
-    public static var layerPitch: Double { stepSize.height + 80 }
+    /// The room arrows bend in between one layer and the next.
+    public static let layerGap = 80.0
+    /// From one layer's top to the next one's: a step and the room its arrows bend in.
+    public static var layerPitch: Double { stepSize.height + layerGap }
     /// From one step's left edge to its sibling's in the same layer.
     public static var siblingPitch: Double { stepSize.width + 32 }
 
@@ -40,9 +42,10 @@ extension Goal {
         position(of: id).map { CanvasRect(origin: $0, size: Self.size(of: id)) }
     }
 
-    /// Where the connect handle sits: the middle of the node's bottom edge, where arrows leave from.
+    /// Where the connect handle sits: the middle of the node's top edge, where arrows leave from towards what the
+    /// step leads to.
     public func handlePoint(of id: String) -> CanvasPoint? {
-        rect(of: id).map { CanvasPoint(x: $0.midX, y: $0.maxY) }
+        rect(of: id).map { CanvasPoint(x: $0.midX, y: $0.minY) }
     }
 
     /// The rectangle every node fits in, the final node included, so "Ajustar" never leaves the goal out.
@@ -54,8 +57,9 @@ extension Goal {
 
     /// The positions "Ordenar" gives every node, keyed by id (the final node under `Goal.finalID`).
     ///
-    /// The hierarchy reads top to bottom. A step's layer is the length of the longest path reaching it from a step
-    /// nothing depends on, so every arrow points down; the final node takes the layer under the last step. Within a
+    /// The hierarchy reads from the goal down: the final node on top, and under it the steps that lead to it. A step's
+    /// layer is the length of the longest path reaching it from a step nothing depends on, and the deeper layers sit
+    /// higher, so every arrow points up, towards the goal; the steps nothing depends on are at the bottom. Within a
     /// layer steps keep their current left-to-right order (then top to bottom, then creation order), so sorting twice
     /// changes nothing and a person's rough arrangement survives. Layers are centered on the widest one, and so is the
     /// final node.
@@ -80,12 +84,14 @@ extension Goal {
                 return pa.y != pb.y ? pa.y < pb.y : a < b
             }
             let left = centerX - (Double(ordered.count - 1) * siblingPitch + stepWidth) / 2
-            let y = origin.y + Double(layer) * layerPitch
+            // Layer `layerCount - 1` goes right under the goal, layer 0 at the bottom.
+            let y = origin.y + GoalNodeMetrics.finalSize.height + GoalNodeMetrics.layerGap
+                + Double(layerCount - 1 - layer) * layerPitch
             for (slot, index) in ordered.enumerated() {
                 positions[nodes[index].id] = CanvasPoint(x: left + Double(slot) * siblingPitch, y: y)
             }
         }
-        positions[Self.finalID] = CanvasPoint(x: centerX - finalWidth / 2, y: origin.y + Double(layerCount) * layerPitch)
+        positions[Self.finalID] = CanvasPoint(x: centerX - finalWidth / 2, y: origin.y)
         return positions
     }
 

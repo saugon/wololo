@@ -176,7 +176,7 @@ struct GoalCanvas: View {
         .allowsHitTesting(false)
     }
 
-    /// The dot on the selected step's bottom edge that arrows are dragged out of. The final node has none: nothing can
+    /// The dot on the selected step's top edge that arrows are dragged out of. The final node has none: nothing can
     /// depend on the goal.
     @ViewBuilder
     private func handle(_ goal: Goal) -> some View {
