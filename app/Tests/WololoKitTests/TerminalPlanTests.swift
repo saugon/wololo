@@ -186,6 +186,33 @@ final class TerminalPlanTests: XCTestCase {
         XCTAssertEqual(find("ttys099")?.pane.id, "G1")
     }
 
+    func testAPaneWhereAnotherSessionRunsIsNeverMatchedByItsDirectory() {
+        let other = TerminalPane(id: "G1", job: "", path: "/Users/x/repo", tty: "/dev/ttys023")
+        let free = TerminalPane(id: "G2", job: "", path: "/Users/x/repo", tty: "/dev/ttys007")
+        let find = { (panes: [TerminalPane], cwd: String) in
+            matchPane(cwd: cwd, projectPath: "/Users/x/repo", home: "/Users/x", taken: ["/dev/ttys023"],
+                      in: [TerminalListing(app: .ghostty, panes: panes)])
+        }
+        XCTAssertNil(find([other], "/Users/x/repo"))
+        XCTAssertNil(find([other], "/Users/x/repo/.claude/worktrees/w1"))
+        XCTAssertEqual(find([other, free], "/Users/x/repo")?.pane.id, "G2")
+    }
+
+    func testASessionNoProcessRunsIsClosed() {
+        let processes = [SessionProcess(sessionID: "mine", pid: 10), SessionProcess(sessionID: "other", pid: 20),
+                         SessionProcess(sessionID: "reused", pid: 30)]
+        let ps = "   10 ttys001  claude\n   20 ttys023  /Users/x/.local/bin/claude\n   30 ttys004  -zsh\n"
+        XCTAssertEqual(SessionPlace(sessionID: "mine", processes: processes, ps: ps),
+                       .open(tty: "/dev/ttys001", taken: ["/dev/ttys023"]))
+        XCTAssertEqual(SessionPlace(sessionID: "gone", processes: processes, ps: ps), .closed)
+        // Its pid runs something else now.
+        XCTAssertEqual(SessionPlace(sessionID: "reused", processes: processes, ps: ps), .closed)
+        // A session in the desktop app has no tty; one nobody named, or no process files, leaves only the folder.
+        XCTAssertEqual(SessionPlace(sessionID: "mine", processes: processes, ps: "10 ?? claude\n"), .open(tty: "", taken: []))
+        XCTAssertEqual(SessionPlace(sessionID: "", processes: processes, ps: "20 ttys023 claude\n"), .open(tty: "", taken: ["/dev/ttys023"]))
+        XCTAssertEqual(SessionPlace(sessionID: "mine", processes: [], ps: ""), .open(tty: "", taken: []))
+    }
+
     func testTtyPath() {
         XCTAssertEqual(ttyPath("ttys001"), "/dev/ttys001")
         XCTAssertEqual(ttyPath(" /dev/ttys001\n"), "/dev/ttys001")

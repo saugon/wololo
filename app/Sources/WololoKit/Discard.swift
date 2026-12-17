@@ -54,6 +54,29 @@ public enum RunDiscard {
         try finish(runDir: runDir, outcome: "done", summary: summary, now: now, allowed: canMarkDone)
     }
 
+    /// Finishes as done the run in `runDir` whose PR GitHub says is merged, as the mod does when its session is there to
+    /// see it: `pr.merged`, then `run.finished`.
+    public static func finishMerged(runDir: URL, now: TimeInterval = Date().timeIntervalSince1970) throws {
+        var summary = ""
+        try write(runDir: runDir, type: "pr.merged", payload: [:], now: now, allowed: canMarkDone) { object, _ in
+            guard var pr = object["pr"] as? [String: Any] else { return }
+            pr["state"] = "merged"
+            pr["merging"] = NSNull()
+            object["pr"] = pr
+            let name = (pr["number"] as? Int).map { "PR #\($0)" } ?? "PR"
+            summary = object["lang"] as? String == "en" ? "\(name) merged." : "\(name) mergeado."
+        }
+        try finish(runDir: runDir, outcome: "done", summary: summary, now: now, allowed: canMarkDone)
+    }
+
+    /// The runs whose PR the app has to look at itself: in review, with nobody's session to notice the merge.
+    public static func unwatchedPRs(_ runs: [Run], now: TimeInterval) -> [(id: String, url: String)] {
+        runs.compactMap { run in
+            guard canMarkDone(run, now: now), let url = run.pr?.url, url.hasPrefix("https://") else { return nil }
+            return (run.id, url)
+        }
+    }
+
     private static func isUnheld(_ run: Run, now: TimeInterval) -> Bool {
         now - run.owner.heartbeatAt > orphanAfterSeconds
     }

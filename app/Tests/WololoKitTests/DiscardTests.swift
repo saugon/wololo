@@ -133,4 +133,38 @@ final class DiscardTests: XCTestCase {
         XCTAssertThrowsError(try RunDiscard.markDone(runDir: dir))
         XCTAssertEqual(try Data(contentsOf: store.runFile("r1")), before)
     }
+
+    func testARunWhosePRMergedWithNoSessionFinishesAsTheModWouldFinishIt() throws {
+        let store = try StoreFixture()
+        let now = Date().timeIntervalSince1970
+        let pr: [String: Any] = ["url": "https://github.com/acme/web/pull/7", "number": 7, "state": "ready", "merging": ["at": now - 700]]
+        try store.write("r1", status: "in_review", heartbeat: now - 600, ["last_seq": 4, "pr": pr])
+        let dir = store.runsURL.appendingPathComponent("r1")
+
+        try RunDiscard.finishMerged(runDir: dir, now: now)
+
+        let events = try String(contentsOf: dir.appendingPathComponent("events.jsonl"), encoding: .utf8).split(separator: "\n").map {
+            try XCTUnwrap(JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any])
+        }
+        XCTAssertEqual(events.map { $0["type"] as? String }, ["pr.merged", "run.finished"])
+        XCTAssertEqual(events.map { $0["seq"] as? Int }, [5, 6])
+        let run = try Run.decode(from: Data(contentsOf: store.runFile("r1")))
+        XCTAssertEqual(run.status, .done)
+        XCTAssertEqual(run.pr?.state, "merged")
+        XCTAssertNil(run.pr?.merging)
+        XCTAssertEqual(run.summary, "PR #7 mergeado.")
+    }
+
+    func testOnlyRunsInReviewWithNoSessionHaveTheirPRLookedAt() throws {
+        let pr: [String: Any] = ["url": "https://github.com/acme/web/pull/7", "number": 7, "state": "ready"]
+        let stale: [String: Any] = ["pr": pr, "owner": ["cwd": "/tmp", "heartbeat_at": fixtureNow - 600]]
+        let live: [String: Any] = ["pr": pr, "owner": ["cwd": "/tmp", "heartbeat_at": fixtureNow - 5]]
+        let runs = [
+            try makeRun("gone", status: "in_review", stale),
+            try makeRun("held", status: "in_review", live),
+            try makeRun("paused", status: "paused", stale),
+            try makeRun("no-pr", status: "in_review", ["owner": ["cwd": "/tmp", "heartbeat_at": fixtureNow - 600]]),
+        ]
+        XCTAssertEqual(RunDiscard.unwatchedPRs(runs, now: fixtureNow).map(\.id), ["gone"])
+    }
 }

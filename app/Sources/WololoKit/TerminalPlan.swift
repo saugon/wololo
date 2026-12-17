@@ -103,8 +103,10 @@ public struct PaneMatch: Equatable, Sendable {
 /// the shell was when the session started, so a pane in that exact directory wins, in any terminal, the agent's
 /// `node` job first, then in listing order. Only when none is exact does a pane in a folder above `cwd` count, and only
 /// one inside the project (never home or `/`), the deepest first: a shell left at `~` must not stand for every run.
-/// Panes in folders below `cwd` (another worktree of the repo) never count. Paths are compared normalized.
-public func matchPane(cwd: String, projectPath: String, home: String, tty: String = "", in listings: [TerminalListing]) -> PaneMatch? {
+/// Panes in folders below `cwd` (another worktree of the repo) never count, nor those on a tty in `taken`, where another
+/// Claude Code session runs. Paths are compared normalized.
+public func matchPane(cwd: String, projectPath: String, home: String, tty: String = "", taken: Set<String> = [],
+                      in listings: [TerminalListing]) -> PaneMatch? {
     let device = ttyPath(tty)
     if !device.isEmpty {
         for listing in listings {
@@ -118,7 +120,7 @@ public func matchPane(cwd: String, projectPath: String, home: String, tty: Strin
     let candidates = listings.flatMap { listing in
         listing.panes.compactMap { pane -> (app: TerminalApp, pane: TerminalPane, path: String)? in
             let path = normalizedPath(pane.path)
-            return path.isEmpty ? nil : (listing.app, pane, path)
+            return path.isEmpty || taken.contains(ttyPath(pane.tty)) ? nil : (listing.app, pane, path)
         }
     }
     let exact = candidates.filter { $0.path == target }
@@ -158,22 +160,64 @@ public func ttyPath(_ tty: String) -> String {
     return trimmed.hasPrefix("/") ? trimmed : "/dev/" + trimmed
 }
 
+/// A Claude Code process as `~/.claude/sessions` names it. Whether it still runs is for the caller to check.
+public struct SessionProcess: Equatable, Sendable {
+    public var sessionID: String
+    public var pid: Int32
+
+    public init(sessionID: String, pid: Int32) {
+        self.sessionID = sessionID
+        self.pid = pid
+    }
+}
+
+/// Every process in the `<pid>.json` files of `directory`.
+public func sessionProcesses(in directory: URL) -> [SessionProcess] {
+    let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+    return names.filter { $0.hasSuffix(".json") }.compactMap { name in
+        guard let data = try? Data(contentsOf: directory.appendingPathComponent(name)),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let id = object["sessionId"] as? String, !id.isEmpty,
+              let pid = (object["pid"] as? NSNumber)?.int32Value, pid > 1
+        else { return nil }
+        return SessionProcess(sessionID: id, pid: pid)
+    }
+}
+
+/// Where a run's session is, among the Claude Code processes running now.
+public enum SessionPlace: Equatable, Sendable {
+    /// No process runs it: it has no terminal, and any pane found by its folder would be somebody else's.
+    case closed
+    /// It runs, on `tty` ("" when it has none or it is not known); `taken` are the ttys of the other sessions.
+    case open(tty: String, taken: Set<String>)
+
+    /// `ps` is the output of `ps -o pid=,tty=,comm=` for `processes`: a pid missing from it, or that is no longer a
+    /// `claude`, is not running. With no processes named at all nothing is known, and the folder is all there is.
+    public init(sessionID: String, processes: [SessionProcess], ps: String) {
+        var ttys: [Int32: String] = [:]
+        for line in ps.split(whereSeparator: \.isNewline) {
+            let columns = line.split(whereSeparator: \.isWhitespace).map(String.init)
+            guard columns.count >= 3, let pid = Int32(columns[0]),
+                  (columns[columns.count - 1] as NSString).lastPathComponent == "claude" else { continue }
+            ttys[pid] = ttyPath(columns[1])
+        }
+        let own = processes.filter { $0.sessionID == sessionID }.compactMap { ttys[$0.pid] }
+        if own.isEmpty && !sessionID.isEmpty && !processes.isEmpty {
+            self = .closed
+            return
+        }
+        let tty = own.first { !$0.isEmpty } ?? ""
+        let others = processes.filter { $0.sessionID != sessionID }.compactMap { ttys[$0.pid] }
+        self = .open(tty: tty, taken: Set(others).subtracting(["", tty]))
+    }
+}
+
 /// The pid of the Claude Code process that runs `sessionID`, from the `<pid>.json` files Claude Code keeps in
 /// `~/.claude/sessions` (`{"pid": …, "sessionId": …}`), or nil when none names it. Whether that pid still runs is
 /// for the caller to check.
 public func sessionPID(_ sessionID: String, in directory: URL) -> Int32? {
-    guard !sessionID.isEmpty,
-          let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path)
-    else { return nil }
-    for name in names where name.hasSuffix(".json") {
-        guard let data = try? Data(contentsOf: directory.appendingPathComponent(name)),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              object["sessionId"] as? String == sessionID,
-              let pid = (object["pid"] as? NSNumber)?.int32Value, pid > 1
-        else { continue }
-        return pid
-    }
-    return nil
+    guard !sessionID.isEmpty else { return nil }
+    return sessionProcesses(in: directory).first { $0.sessionID == sessionID }?.pid
 }
 
 /// Whether the Claude Code process running `sessionID` is still alive: its pid from `~/.claude/sessions`, then a

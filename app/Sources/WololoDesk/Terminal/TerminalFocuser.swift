@@ -5,8 +5,9 @@ import WololoKit
 private let log = Logger(subsystem: "com.saugon.wololo-desk", category: "terminal")
 
 /// Brings to the front the terminal a session runs in: every running iTerm2 and Ghostty lists its sessions, and
-/// `matchPane` picks one, by the tty of the session's Claude Code process when it is found (`sessionTTY`), else by its
-/// directory as Megadesk's `focusByCwd` (the exact directory first, in either terminal), and that one is selected. Only terminals already running are asked, through AppleScript, which needs
+/// `matchPane` picks one, by the tty of the session's Claude Code process when it has one (`place`), else by its
+/// directory as Megadesk's `focusByCwd` (the exact directory first, in either terminal), never one where another session
+/// runs, and that one is selected. A session no process runs is not found, without asking. Only terminals already running are asked, through AppleScript, which needs
 /// the Automation permission for each: macOS asks for it with `NSAppleEventsUsageDescription` (`Resources/Info.plist`),
 /// and denies the scripts without asking when that key, or under the hardened runtime the
 /// `com.apple.security.automation.apple-events` entitlement, is missing.
@@ -44,17 +45,25 @@ enum TerminalFocuser {
         guard !cwd.isEmpty || !sessionID.isEmpty else { return (.notFound, false) }
         let (result, app, typed) = await withCheckedContinuation { continuation in
             queue.async {
-                let tty = sessionTTY(sessionID)
-                log.notice("focus session=\(sessionID, privacy: .public) cwd=\(cwd, privacy: .public) tty=\(tty.isEmpty ? "-" : tty, privacy: .public)")
-                continuation.resume(returning: search(cwd: cwd, projectPath: projectPath, tty: tty, typing: typing))
+                continuation.resume(returning: locate(sessionID: sessionID, cwd: cwd, projectPath: projectPath, typing: typing))
             }
         }
         if result == .found && app == .ghostty { await releaseKeyWindow() }
         return (result, typed)
     }
 
+    /// Looks for the session's terminal only while a process runs the session.
+    private static func locate(sessionID: String, cwd: String, projectPath: String, typing: String?) -> (FocusResult, TerminalApp?, Bool) {
+        guard case .open(let tty, let taken) = place(of: sessionID) else {
+            log.notice("focus session=\(sessionID, privacy: .public) closed")
+            return (.notFound, nil, false)
+        }
+        log.notice("focus session=\(sessionID, privacy: .public) cwd=\(cwd, privacy: .public) tty=\(tty.isEmpty ? "-" : tty, privacy: .public)")
+        return search(cwd: cwd, projectPath: projectPath, tty: tty, taken: taken, typing: typing)
+    }
+
     /// The result, the terminal brought to the front, and whether `typing` was typed in it.
-    private static func search(cwd: String, projectPath: String, tty: String, typing: String?) -> (FocusResult, TerminalApp?, Bool) {
+    private static func search(cwd: String, projectPath: String, tty: String, taken: Set<String>, typing: String?) -> (FocusResult, TerminalApp?, Bool) {
         var listings: [TerminalListing] = []
         var denied: TerminalApp?
         for app in TerminalApp.allCases where isRunning(app) {
@@ -67,7 +76,7 @@ enum TerminalFocuser {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         let notFound = denied.map { FocusResult.denied($0.rawValue) } ?? .notFound
         log.notice("listed \(listings.map { "\($0.app.rawValue): \($0.panes.map(\.tty).joined(separator: ","))" }.joined(separator: "; "), privacy: .public)")
-        guard let match = matchPane(cwd: cwd, projectPath: projectPath, home: home, tty: tty, in: listings) else {
+        guard let match = matchPane(cwd: cwd, projectPath: projectPath, home: home, tty: tty, taken: taken, in: listings) else {
             log.notice("no pane matched")
             return (notFound, nil, false)
         }
@@ -98,23 +107,22 @@ enum TerminalFocuser {
         }
     }
 
-    /// The tty of the Claude Code process running the session, or "" when it is not found: its pid from
-    /// `~/.claude/sessions`, then `ps`, which also says whether that pid is still a `claude` process.
-    private static func sessionTTY(_ sessionID: String) -> String {
+    /// Where the session runs: the processes `~/.claude/sessions` names, then `ps`, which says which of them still are
+    /// `claude` processes and on what tty. When `ps` cannot run, only the folder is left to go by.
+    private static func place(of sessionID: String) -> SessionPlace {
         let sessions = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/sessions")
-        guard let pid = sessionPID(sessionID, in: sessions) else { return "" }
+        let processes = sessionProcesses(in: sessions)
+        guard !processes.isEmpty else { return .open(tty: "", taken: []) }
         let ps = Process()
         ps.executableURL = URL(fileURLWithPath: "/bin/ps")
-        ps.arguments = ["-o", "tty=,comm=", "-p", String(pid)]
+        ps.arguments = ["-o", "pid=,tty=,comm=", "-p", processes.map { String($0.pid) }.joined(separator: ",")]
         let out = Pipe()
         ps.standardOutput = out
         ps.standardError = FileHandle.nullDevice
-        guard (try? ps.run()) != nil else { return "" }
+        guard (try? ps.run()) != nil else { return .open(tty: "", taken: []) }
         let data = out.fileHandleForReading.readDataToEndOfFile()
         ps.waitUntilExit()
-        let columns = String(decoding: data, as: UTF8.self).split(whereSeparator: \.isWhitespace)
-        guard columns.count >= 2, (columns.last.map { ($0 as NSString).lastPathComponent } ?? "") == "claude" else { return "" }
-        return ttyPath(String(columns[0]))
+        return SessionPlace(sessionID: sessionID, processes: processes, ps: String(decoding: data, as: UTF8.self))
     }
 
     private static func isRunning(_ app: TerminalApp) -> Bool {

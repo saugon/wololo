@@ -325,6 +325,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// ⌘⇧L shows or hides the widget from any app.
     private var widgetHotKey: GlobalHotKey?
     private var sessionLostNotifier: SessionLostNotifier?
+    private var mergedPRWatcher: MergedPRWatcher?
     private var mainWindow: MainWindowController?
     private var widgetPanel: WidgetPanelController?
     private var settingsWindow: SettingsWindowController?
@@ -350,6 +351,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             state.onSessionLost = { [weak self] run in self?.sessionLostNotifier?.notify(run) }
         }
         state.start()
+        if !isSnapshot {
+            let state = state
+            mergedPRWatcher = MergedPRWatcher { state.model }
+            mergedPRWatcher?.start()
+        }
         statusItem = StatusItemController(state: state, actions: .init(
             toggleWidget: { [weak self] in self?.toggleWidget() },
             openWindow: { [weak self] in self?.openWindow() },
