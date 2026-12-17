@@ -223,23 +223,10 @@ private struct ReviewBeam: ViewModifier {
                     shape.strokeBorder(color.opacity(0.55), lineWidth: Self.lineWidth)
                         .allowsHitTesting(false)
                 } else {
-                    GeometryReader { proxy in
-                        TimelineView(.animation) { context in
-                            let size = proxy.size
-                            let inset = Self.lineWidth / 2
-                            let fraction = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: Self.lap) / Self.lap
-                            let point = roundedRectPoint(width: size.width - 2 * inset, height: size.height - 2 * inset,
-                                                         radius: max(0, cornerRadius - inset), fraction: fraction)
-                            let center = UnitPoint(x: (point.x + inset) / max(size.width, 1), y: (point.y + inset) / max(size.height, 1))
-                            ZStack {
-                                shape.strokeBorder(color.opacity(0.2), lineWidth: Self.lineWidth)
-                                shape.strokeBorder(
-                                    RadialGradient(colors: [color, color.opacity(0)], center: center,
-                                                   startRadius: 0, endRadius: Self.lightSize / 2),
-                                    lineWidth: Self.lineWidth
-                                )
-                            }
-                        }
+                    ZStack {
+                        shape.strokeBorder(color.opacity(0.2), lineWidth: Self.lineWidth)
+                        BeamLight(color: color, cornerRadius: cornerRadius, lineWidth: Self.lineWidth,
+                                  lightSize: Self.lightSize, lap: Self.lap)
                     }
                     .allowsHitTesting(false)
                 }
