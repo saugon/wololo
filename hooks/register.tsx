@@ -82,6 +82,8 @@ import {
   portOf,
   listeners,
   workingDirs,
+  runsCommand,
+  startsServer,
 } from './policy'
 import {
   type Field,
@@ -2834,7 +2836,7 @@ function classifyTask(command: string, description = ''): 'ci' | 'tests' | 'exte
   if (/\bcodex\b/.test(command)) return 'external'
   const tests = config.tests
   const parts = segments(command)
-  if ([...tests.suite, ...tests.e2e].some(cmd => segments(cmd).every(part => parts.includes(part)))) return 'tests'
+  if ([...tests.suite, ...tests.e2e].some(cmd => runsCommand(command, cmd))) return 'tests'
   if (
     tests.touched.some(entry =>
       parts.some(part => touchedPattern(segments(entry.cmd).find(s => s.includes('{files}')) ?? entry.cmd).test(part)),
@@ -2842,7 +2844,7 @@ function classifyTask(command: string, description = ''): 'ci' | 'tests' | 'exte
   ) {
     return 'tests'
   }
-  if (config.commands.start.some(s => s.cmd && command.includes(s.cmd.split(' ').slice(0, 2).join(' ')))) return 'server'
+  if (startsServer(command, config.commands.start)) return 'server'
   if (isServerCommand(command)) return 'server'
   return describesTests(description) ? 'tests' : 'other'
 }

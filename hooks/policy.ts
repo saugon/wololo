@@ -179,6 +179,27 @@ export function isServerCommand(command: string): boolean {
   return segments(command).some(part => !TEST_WORDS.test(part) && (SERVER_COMMANDS.some(re => re.test(part)) || portOf(part) !== null))
 }
 
+// Whether the command runs `cmd`: each of its segments is in one of the command's, as whole words, so variables set before
+// it (`PORT=4010 …`), output sent to a log (`make check > suite.log 2>&1`) or arguments added after it still count.
+export function runsCommand(command: string, cmd: string): boolean {
+  const parts = segments(command)
+  const wanted = segments(cmd)
+  return wanted.length > 0 && wanted.every(want => {
+    const words = new RegExp(`(?:^|\\s)${escapeRegExp(want)}(?=$|\\s|>)`)
+    return parts.some(part => words.test(part))
+  })
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+// Whether the command starts one of the project's servers: its whole command, not a prefix they share with everything
+// else (`nix develop --command …`).
+export function startsServer(command: string, starts: readonly { cmd: string }[]): boolean {
+  return starts.some(s => !!s.cmd.trim() && runsCommand(command, s.cmd.trim()))
+}
+
 // Whether what the session says a background command does is running tests: their command is often a script that names none.
 export function describesTests(description: string): boolean {
   return /\b(?:tests|suite|e2e)\b|\b(?:re)?run\b.*\btest\b/i.test(description)
